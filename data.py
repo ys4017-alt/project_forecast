@@ -1,0 +1,106 @@
+"""Download daily prices and build features, targets and the chronological split.
+
+Run: uv run data.py
+Writes data/prices.parquet (raw download, cached) and data/dataset.parquet.
+"""
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import yfinance as yf
+
+TICKERS = [
+    "SBUX", "GILD", "CMCSA", "COST", "PYPL", "AMD", "MU", "QCOM", "INTC", "PEP",
+    "ADBE", "TXN", "AMGN", "GOOG", "TMUS", "VRTX", "PANW", "EBAY", "BIIB", "NVDA",
+]
+# Download starts before FIRST_DAY so early 2016 rows have a full history for later lookback windows.
+DOWNLOAD_START, DOWNLOAD_END = "2015-10-01", "2024-01-01"
+FIRST_DAY = "2016-01-01"
+TRAIN_END, VAL_END = "2020-12-31", "2021-12-31"
+HORIZONS = (1, 5)
+FEATURES = ["ret", "log_vol", "range", "log_volume"]
+DATA = Path("data")
+
+
+def load_prices():
+    path = DATA / "prices.parquet"
+    if path.exists():
+        return pd.read_parquet(path)
+    raw = yf.download(TICKERS, start=DOWNLOAD_START, end=DOWNLOAD_END, auto_adjust=True, progress=False)
+    prices = raw.stack("Ticker").reset_index()
+    prices.columns = [c.lower() for c in prices.columns]
+    # A failed ticker adds all-empty columns, so drop rows on the price columns only.
+    prices = prices[["date", "ticker", "open", "high", "low", "close", "volume"]].dropna()
+    missing = sorted(set(TICKERS) - set(prices["ticker"]))
+    if missing:
+        raise SystemExit(f"no price data for {missing}")
+    prices = prices.sort_values(["ticker", "date"]).reset_index(drop=True)
+    DATA.mkdir(exist_ok=True)
+    prices.to_parquet(path, index=False)
+    return prices
+
+
+def split_of(dates):
+    return np.where(dates <= TRAIN_END, "train", np.where(dates <= VAL_END, "val", "test"))
+
+
+def build(prices):
+    df = prices.sort_values(["ticker", "date"]).reset_index(drop=True)
+    by_ticker = df["ticker"]
+
+    hl = np.log(df["high"] / df["low"])
+    co = np.log(df["close"] / df["open"])
+    # Garman-Klass daily variance from OHLC. It ignores the overnight gap, so it
+    # understates volatility on days that open far from the previous close.
+    var = (0.5 * hl**2 - (2 * np.log(2) - 1) * co**2).clip(lower=1e-8)
+
+    df["ret"] = np.log(df["close"]).groupby(by_ticker).diff()
+    df["log_vol"] = 0.5 * np.log(var)
+    df["range"] = hl
+    df["log_volume"] = np.log(df["volume"].clip(lower=1))
+
+    # Target: log of realized volatility over the next h days (t+1 .. t+h).
+    for h in HORIZONS:
+        fwd = var.groupby(by_ticker).transform(lambda s, h=h: s.rolling(h).mean().shift(-h))
+        df[f"target_{h}d"] = 0.5 * np.log(fwd)
+
+    # A row is kept only if its whole target window falls in the same split,
+    # so no label mixes days from two splits.
+    window_end = df.groupby("ticker")["date"].shift(-max(HORIZONS))
+    df = df[(df["date"] >= FIRST_DAY) & window_end.notna()].copy()
+    df["split"] = split_of(df["date"])
+    df = df[df["split"] == split_of(window_end[df.index])].reset_index(drop=True)
+
+    # Standardize per ticker with train-period statistics only.
+    stats = df[df["split"] == "train"].groupby("ticker")[FEATURES].agg(["mean", "std"])
+    for f in FEATURES:
+        df[f + "_z"] = (df[f] - df["ticker"].map(stats[f]["mean"])) / df["ticker"].map(stats[f]["std"])
+    return df
+
+
+def check(prices, df):
+    """Fails if a feature or target uses information it should not have."""
+    assert not df.isna().any().any()
+    assert df.loc[df["split"] == "train", "date"].max() < df.loc[df["split"] == "val", "date"].min()
+    assert df.loc[df["split"] == "val", "date"].max() < df.loc[df["split"] == "test", "date"].min()
+
+    # Rebuild with every price after a cutoff removed. Rows that survive must be
+    # identical, and rows whose target window needs the removed days must be gone.
+    cutoff = pd.Timestamp("2022-06-30")
+    cut = build(prices[prices["date"] <= cutoff])
+    full = df.merge(cut[["ticker", "date"]], on=["ticker", "date"])
+    cols = FEATURES + [f + "_z" for f in FEATURES] + [f"target_{h}d" for h in HORIZONS]
+    assert np.allclose(full[cols], cut[cols])
+    days_after = prices[(prices["ticker"] == TICKERS[0]) & (prices["date"] <= cutoff)]["date"].iloc[-max(HORIZONS):]
+    assert cut["date"].max() < days_after.min()
+
+
+if __name__ == "__main__":
+    prices = load_prices()
+    df = build(prices)
+    check(prices, df)
+    df.to_parquet(DATA / "dataset.parquet", index=False)
+
+    print(df.groupby("split")["date"].agg(["min", "max", "count"]).loc[["train", "val", "test"]])
+    print("rows per ticker:", df.groupby("ticker").size().agg(["min", "max"]).to_dict())
+    print(df.groupby("split")[[f"target_{h}d" for h in HORIZONS]].agg(["mean", "std"]).round(3).loc[["train", "val", "test"]])
