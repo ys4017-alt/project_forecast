@@ -1,0 +1,5 @@
+model,horizon,split,mse,qlike
+persistence,1d,train,0.2024,0.5475
+persistence,5d,train,0.1058,0.2591
+persistence,1d,val,0.1878,0.5079
+persistence,5d,val,0.0951,0.2813
