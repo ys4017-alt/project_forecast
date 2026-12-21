@@ -19,6 +19,8 @@ FIRST_DAY = "2016-01-01"
 TRAIN_END, VAL_END = "2020-12-31", "2021-12-31"
 HORIZONS = (1, 5)
 FEATURES = ["ret", "log_vol", "range", "log_volume"]
+# Trailing windows (days, ending today) for the weekly and monthly volatility used by persistence and HAR.
+TRAILING = (5, 22)
 DATA = Path("data")
 
 
@@ -45,7 +47,9 @@ def split_of(dates):
 
 
 def build(prices):
-    df = prices.sort_values(["ticker", "date"]).reset_index(drop=True)
+    # A bar with high == low is a day the stock was halted (BIIB on 2020-11-06 and 2023-06-09).
+    # It would read as zero volatility, so the day is removed.
+    df = prices[prices["high"] > prices["low"]].sort_values(["ticker", "date"]).reset_index(drop=True)
     by_ticker = df["ticker"]
 
     hl = np.log(df["high"] / df["low"])
@@ -58,6 +62,10 @@ def build(prices):
     df["log_vol"] = 0.5 * np.log(var)
     df["range"] = hl
     df["log_volume"] = np.log(df["volume"].clip(lower=1))
+
+    for k in TRAILING:
+        past = var.groupby(by_ticker).transform(lambda s, k=k: s.rolling(k).mean())
+        df[f"log_vol_{k}d"] = 0.5 * np.log(past)
 
     # Target: log of realized volatility over the next h days (t+1 .. t+h).
     for h in HORIZONS:
@@ -89,7 +97,7 @@ def check(prices, df):
     cutoff = pd.Timestamp("2022-06-30")
     cut = build(prices[prices["date"] <= cutoff])
     full = df.merge(cut[["ticker", "date"]], on=["ticker", "date"])
-    cols = FEATURES + [f + "_z" for f in FEATURES] + [f"target_{h}d" for h in HORIZONS]
+    cols = FEATURES + [f + "_z" for f in FEATURES] + [f"log_vol_{k}d" for k in TRAILING] + [f"target_{h}d" for h in HORIZONS]
     assert np.allclose(full[cols], cut[cols])
     days_after = prices[(prices["ticker"] == TICKERS[0]) & (prices["date"] <= cutoff)]["date"].iloc[-max(HORIZONS):]
     assert cut["date"].max() < days_after.min()
