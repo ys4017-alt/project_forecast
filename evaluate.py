@@ -18,7 +18,7 @@ def qlike(y, pred):
     return float(np.mean(ratio - np.log(ratio) - 1))
 
 
-def score(df, models, splits=("train", "val")):
+def score(df, models, splits=("train", "val"), horizons=HORIZONS):
     """Score columns named `{model}_{h}d` against `target_{h}d`.
 
     The hold-out split ("test") is left out unless asked for, because it is scored once at the end.
@@ -27,7 +27,7 @@ def score(df, models, splits=("train", "val")):
     for split in splits:
         part = df[df["split"] == split]
         for model in models:
-            for h in HORIZONS:
+            for h in horizons:
                 y, pred = part[f"target_{h}d"], part[f"{model}_{h}d"]
                 rows.append({"model": model, "horizon": f"{h}d", "split": split,
                              "mse": mse(y, pred), "qlike": qlike(y, pred)})
