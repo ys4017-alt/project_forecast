@@ -14,6 +14,8 @@ uv sync
 
 ```
 uv run data.py    # download prices, build data/dataset.parquet
+uv run baselines.py    # persistence, HAR, GARCH(1,1) -> results/baselines_val.csv
+uv run train.py    # sequence models -> results/models_val.csv
 ```
 
 ## Data

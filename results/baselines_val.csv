@@ -1,5 +1,13 @@
 model,horizon,split,mse,qlike
 persistence,1d,train,0.2024,0.5475
 persistence,5d,train,0.1058,0.2591
+har,1d,train,0.1371,0.3652
+har,5d,train,0.0784,0.2023
+garch,1d,train,0.1590,0.4239
+garch,5d,train,0.0955,0.2394
 persistence,1d,val,0.1878,0.5079
 persistence,5d,val,0.0951,0.2813
+har,1d,val,0.1241,0.3660
+har,5d,val,0.0686,0.2238
+garch,1d,val,0.1425,0.4506
+garch,5d,val,0.0823,0.2619
