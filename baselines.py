@@ -9,7 +9,7 @@ import numpy as np
 import pandas as pd
 from arch import arch_model
 
-from data import EARNINGS
+from data import INPUT_SETS
 from evaluate import HORIZONS, score
 
 
@@ -59,12 +59,12 @@ def garch(df):
     return preds
 
 
-def har_earnings(df):
-    """HAR plus the earnings calendar flags, so the sequence models that get the flags have a baseline with the same information."""
-    return har(df, HAR_INPUTS + EARNINGS)
-
-
-BASELINES = {"persistence": persistence, "har": har, "garch": garch, "har_earnings": har_earnings}
+BASELINES = {"persistence": persistence, "har": har, "garch": garch}
+# HAR with each extra input set (earnings flags, news), so that the sequence models given those inputs
+# are compared with a baseline that has the same information: har_earnings, har_count, har_sentiment, har_all.
+for _name, _extra in INPUT_SETS.items():
+    if _extra:
+        BASELINES[f"har_{_name}"] = lambda df, extra=_extra: har(df, HAR_INPUTS + extra)
 
 def add_forecasts(df):
     """Adds a `{baseline}_{h}d` column for every baseline and horizon."""
@@ -88,7 +88,8 @@ if __name__ == "__main__":
     # Persistence is HAR with fixed coefficients, so on the data HAR was fit to it cannot do worse.
     train_mse = table[table["split"] == "train"].set_index(["model", "horizon"])["mse"]
     assert (train_mse["har"] <= train_mse["persistence"]).all()
-    assert (train_mse["har_earnings"] <= train_mse["har"]).all()  # more inputs cannot fit the train split worse
+    for name in BASELINES:  # more inputs cannot fit the train split worse
+        assert not name.startswith("har_") or (train_mse[name] <= train_mse["har"] + 1e-9).all(), name
     Path("results").mkdir(exist_ok=True)
     table.to_csv("results/baselines_val.csv", index=False, float_format="%.4f")
     print(table.pivot(index=["horizon", "model"], columns="split", values=["mse", "qlike"]).round(4))

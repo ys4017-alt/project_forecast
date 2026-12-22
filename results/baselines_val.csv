@@ -7,6 +7,12 @@ garch,1d,train,0.1590,0.4239
 garch,5d,train,0.0955,0.2394
 har_earnings,1d,train,0.1298,0.3371
 har_earnings,5d,train,0.0769,0.1979
+har_count,1d,train,0.1364,0.3610
+har_count,5d,train,0.0780,0.2013
+har_sentiment,1d,train,0.1361,0.3598
+har_sentiment,5d,train,0.0778,0.2008
+har_all,1d,train,0.1294,0.3356
+har_all,5d,train,0.0764,0.1966
 persistence,1d,val,0.1878,0.5079
 persistence,5d,val,0.0951,0.2813
 har,1d,val,0.1241,0.3660
@@ -15,3 +21,9 @@ garch,1d,val,0.1425,0.4506
 garch,5d,val,0.0823,0.2619
 har_earnings,1d,val,0.1189,0.3480
 har_earnings,5d,val,0.0678,0.2228
+har_count,1d,val,0.1238,0.3672
+har_count,5d,val,0.0686,0.2238
+har_sentiment,1d,val,0.1243,0.3689
+har_sentiment,5d,val,0.0688,0.2244
+har_all,1d,val,0.1195,0.3506
+har_all,5d,val,0.0681,0.2235

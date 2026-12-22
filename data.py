@@ -1,6 +1,7 @@
 """Download daily prices and build features, targets and the chronological split.
 
 Run: uv run data.py
+Reads results/news_daily.parquet (headline counts and sentiment per stock and day, written by sentiment.py).
 Writes data/prices.parquet and data/earnings.parquet (raw downloads, cached) and data/dataset.parquet.
 """
 from pathlib import Path
@@ -23,6 +24,16 @@ FEATURES = ["ret", "log_vol", "range", "log_volume"]
 TRAILING = (5, 22)
 # Earnings calendar flags: was today / is the next trading day the first session after an earnings announcement.
 EARNINGS = ["earn_today", "earn_next"]
+# News per trading day: log(1 + number of headlines) and their mean sentiment (0 on days without news).
+NEWS = ["news_count", "news_sent"]
+# Extra model inputs on top of the price features, by name of the input set.
+INPUT_SETS = {
+    "price": [],
+    "earnings": EARNINGS,
+    "count": ["news_count_z"],
+    "sentiment": ["news_count_z", "news_sent_z"],
+    "all": EARNINGS + ["news_count_z", "news_sent_z"],
+}
 DATA = Path("data")
 
 
@@ -70,7 +81,7 @@ def split_of(dates):
     return np.where(dates <= TRAIN_END, "train", np.where(dates <= VAL_END, "val", "test"))
 
 
-def build(prices, earnings):
+def build(prices, earnings, news):
     # A bar with high == low is a day the stock was halted (BIIB on 2020-11-06 and 2023-06-09).
     # It would read as zero volatility, so the day is removed.
     df = prices[prices["high"] > prices["low"]].sort_values(["ticker", "date"]).reset_index(drop=True)
@@ -95,6 +106,19 @@ def build(prices, earnings):
         df.loc[stock.index[stock["date"].isin(days)], "earn_today"] = 1.0
     df["earn_next"] = df.groupby("ticker")["earn_today"].shift(-1)
 
+    # Headlines carry a date but no time. A headline dated d goes to the first trading day on or after d,
+    # so a forecast for day t+1 uses headlines dated up to day t and none from t+1.
+    df["news_count"], df["news_sent"] = 0.0, 0.0
+    for ticker, stock in df.groupby("ticker"):
+        daily = news[news["ticker"] == ticker]
+        position = np.searchsorted(stock["date"].to_numpy(), daily["date"].to_numpy())
+        known = position < len(stock)
+        rows = stock.index[position[known]]
+        headlines = pd.Series(daily["headlines"].to_numpy()[known], index=rows).groupby(level=0).sum()
+        total = pd.Series((daily["headlines"] * daily["sentiment"]).to_numpy()[known], index=rows).groupby(level=0).sum()
+        df.loc[headlines.index, "news_count"] = np.log1p(headlines)
+        df.loc[headlines.index, "news_sent"] = total / headlines
+
     for k in TRAILING:
         past = var.groupby(by_ticker).transform(lambda s, k=k: s.rolling(k).mean())
         df[f"log_vol_{k}d"] = 0.5 * np.log(past)
@@ -112,13 +136,13 @@ def build(prices, earnings):
     df = df[df["split"] == split_of(window_end[df.index])].reset_index(drop=True)
 
     # Standardize per ticker with train-period statistics only.
-    stats = df[df["split"] == "train"].groupby("ticker")[FEATURES].agg(["mean", "std"])
-    for f in FEATURES:
+    stats = df[df["split"] == "train"].groupby("ticker")[FEATURES + NEWS].agg(["mean", "std"])
+    for f in FEATURES + NEWS:
         df[f + "_z"] = (df[f] - df["ticker"].map(stats[f]["mean"])) / df["ticker"].map(stats[f]["std"])
     return df
 
 
-def check(prices, earnings, df):
+def check(prices, earnings, news, df):
     """Fails if a feature or target uses information it should not have."""
     assert not df.isna().any().any()
     assert df.loc[df["split"] == "train", "date"].max() < df.loc[df["split"] == "val", "date"].min()
@@ -127,9 +151,9 @@ def check(prices, earnings, df):
     # Rebuild with every price after a cutoff removed. Rows that survive must be
     # identical, and rows whose target window needs the removed days must be gone.
     cutoff = pd.Timestamp("2022-06-30")
-    cut = build(prices[prices["date"] <= cutoff], earnings)
+    cut = build(prices[prices["date"] <= cutoff], earnings, news)
     full = df.merge(cut[["ticker", "date"]], on=["ticker", "date"])
-    cols = (FEATURES + [f + "_z" for f in FEATURES] + EARNINGS + [f"log_vol_{k}d" for k in TRAILING]
+    cols = (FEATURES + NEWS + [f + "_z" for f in FEATURES + NEWS] + EARNINGS + [f"log_vol_{k}d" for k in TRAILING]
             + [f"target_{h}d" for h in HORIZONS])
     assert np.allclose(full[cols], cut[cols])
     days_after = prices[(prices["ticker"] == TICKERS[0]) & (prices["date"] <= cutoff)]["date"].iloc[-max(HORIZONS):]
@@ -142,12 +166,15 @@ def check(prices, earnings, df):
 
 if __name__ == "__main__":
     prices, earnings = load_prices(), load_earnings()
-    df = build(prices, earnings)
-    check(prices, earnings, df)
+    news = pd.read_parquet("results/news_daily.parquet")
+    df = build(prices, earnings, news)
+    check(prices, earnings, news, df)
     df.to_parquet(DATA / "dataset.parquet", index=False)
 
     print(df.groupby("split")["date"].agg(["min", "max", "count"]).loc[["train", "val", "test"]])
     print("rows per ticker:", df.groupby("ticker").size().agg(["min", "max"]).to_dict())
     print(df.groupby("split")[[f"target_{h}d" for h in HORIZONS]].agg(["mean", "std"]).round(3).loc[["train", "val", "test"]])
     train = df[df["split"] == "train"]
+    print("share of stock-days with news:", df.groupby("split")["news_count"].agg(lambda s: (s > 0).mean()).round(3).to_dict())
+    print("train: correlation with next-day log volatility:", train[NEWS].corrwith(train["target_1d"]).round(3).to_dict())
     print("train: mean next-day log volatility by earn_next:", train.groupby("earn_next")["target_1d"].mean().round(3).to_dict())

@@ -3,6 +3,7 @@
 Run: uv run experiments.py dropout    # TCN with and without dropout
      uv run experiments.py windows    # every model on every window length
      uv run experiments.py earnings   # every model with the earnings calendar flags added, 22-day window
+     uv run experiments.py news       # every model with headline counts, with sentiment, and with everything
      uv run experiments.py forecasts  # collect the forecasts the web app shows (no training)
 Writes results/{experiment}_val.csv (one row per run and split) and data/preds/ (forecasts of every run).
 `forecasts` writes results/forecasts.parquet, which is kept in git so the app runs straight from a checkout.
@@ -18,7 +19,7 @@ import torch
 from baselines import BASELINES, add_forecasts
 from evaluate import score
 from models import MODELS
-from data import EARNINGS
+from data import INPUT_SETS
 from train import INPUTS, load_dataset, run
 
 SEEDS = range(5)
@@ -29,7 +30,9 @@ TCN_DROPOUTS = (0.0, 0.2)
 EXPERIMENTS = {
     "dropout": [(f"dropout{d}", 22, seed, ["tcn"], {"tcn": {"dropout": d}}, INPUTS) for d in TCN_DROPOUTS for seed in SEEDS],
     "windows": [("default", w, seed, None, None, INPUTS) for w in WINDOWS for seed in SEEDS],
-    "earnings": [("earnings", 22, seed, None, None, INPUTS + EARNINGS) for seed in SEEDS],
+    "earnings": [("earnings", 22, seed, None, None, INPUTS + INPUT_SETS["earnings"]) for seed in SEEDS],
+    "news": [(name, 22, seed, None, None, INPUTS + INPUT_SETS[name])
+             for name in ("count", "sentiment", "all") for seed in SEEDS],
 }
 
 
@@ -49,7 +52,7 @@ def collect_forecasts():
     """One table for the app: the target, every baseline, and each model's forecast averaged over the seeds."""
     df = add_forecasts(pd.read_parquet("data/dataset.parquet")).set_index(["ticker", "date"])
     out = df[["split", "target_1d", "earn_today"] + [f"{b}_1d" for b in BASELINES]].rename(columns={f"{b}_1d": b for b in BASELINES})
-    variants = [("default", w, f"w{w}") for w in WINDOWS] + [("earnings", 22, "earnings")]
+    variants = [("default", w, f"w{w}") for w in WINDOWS] + [(name, 22, name) for name in INPUT_SETS if name != "price"]
     for name, window, suffix in variants:
         runs = [pd.read_parquet(f"data/preds/{name}_w{window}_s{seed}.parquet").set_index(["ticker", "date"])
                 for seed in SEEDS]

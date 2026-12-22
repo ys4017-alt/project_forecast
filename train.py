@@ -1,6 +1,6 @@
 """Train the sequence models and score them on the train and validation splits.
 
-Run: uv run train.py [--window 22] [--seed 0] [--earnings]   (after data.py)
+Run: uv run train.py [--window 22] [--seed 0] [--inputs price|earnings|count|sentiment|all]   (after data.py)
 Writes data/preds_{model}.parquet and results/models_val.csv.
 """
 import argparse
@@ -13,7 +13,7 @@ import pandas as pd
 import torch
 from torch import nn
 
-from data import EARNINGS, FEATURES
+from data import FEATURES, INPUT_SETS
 from evaluate import score
 from models import MODELS
 
@@ -104,10 +104,10 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--window", type=int, default=22)
     parser.add_argument("--seed", type=int, default=0)
-    parser.add_argument("--earnings", action="store_true", help="add the earnings calendar flags to the inputs")
+    parser.add_argument("--inputs", choices=list(INPUT_SETS), default="price", help="extra inputs on top of prices")
     args = parser.parse_args()
 
-    inputs = INPUTS + EARNINGS if args.earnings else INPUTS
+    inputs = INPUTS + INPUT_SETS[args.inputs]
     out, best_epochs = run(load_dataset(), args.window, args.seed, inputs=inputs)
     for name, epoch in best_epochs.items():
         out[["ticker", "date", f"{name}_1d"]].to_parquet(f"data/preds_{name}.parquet", index=False)
