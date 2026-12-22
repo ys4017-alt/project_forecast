@@ -1,0 +1,4 @@
+model,trained_parameters,val_accuracy,test_accuracy
+always 'neutral',0,,0.6157
+"DistilBERT, head only",592899,0.7541,0.7851
+DistilBERT + LoRA,740355,0.8492,0.8450

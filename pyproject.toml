@@ -5,8 +5,10 @@ requires-python = ">=3.12"
 dependencies = [
     "arch>=9.0.0",
     "pandas>=3.1.2",
+    "peft>=0.22.0",
     "pyarrow>=26.0.1",
     "streamlit>=1.69.0",
     "torch>=2.16.0",
+    "transformers>=5.27.1",
     "yfinance>=1.8.0",
 ]
