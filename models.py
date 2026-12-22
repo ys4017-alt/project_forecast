@@ -53,10 +53,10 @@ class TCN(nn.Module):
     With kernel size 2 and 5 levels the receptive field is 32 days, so the default 22-day window is fully seen.
     """
 
-    def __init__(self, d_in, channels=32, kernel_size=2, levels=5):
+    def __init__(self, d_in, channels=32, kernel_size=2, levels=5, dropout=0.2):
         super().__init__()
         self.inp = nn.Linear(d_in, channels)
-        self.blocks = nn.Sequential(*[TCNBlock(channels, kernel_size, 2**i) for i in range(levels)])
+        self.blocks = nn.Sequential(*[TCNBlock(channels, kernel_size, 2**i, dropout) for i in range(levels)])
         self.head = nn.Linear(channels, 1)
         self.receptive_field = 1 + (kernel_size - 1) * (2**levels - 1)
 
@@ -67,7 +67,30 @@ class TCN(nn.Module):
         return self.head(self.hidden(x)[:, -1]).squeeze(-1)
 
 
-MODELS = {"lstm": LSTM, "tcn": TCN}
+class Transformer(nn.Module):
+    """A small Transformer encoder with a causal mask: day t attends only to days <= t."""
+
+    def __init__(self, d_in, d_model=32, heads=4, layers=2, dropout=0.1, max_days=512):
+        super().__init__()
+        self.inp = nn.Linear(d_in, d_model)
+        # Attention has no sense of order by itself, so each position in the window gets a learned vector.
+        self.pos = nn.Parameter(torch.zeros(max_days, d_model))
+        nn.init.normal_(self.pos, std=0.02)
+        layer = nn.TransformerEncoderLayer(d_model, heads, dim_feedforward=2 * d_model, dropout=dropout,
+                                           batch_first=True, norm_first=True)
+        self.encoder = nn.TransformerEncoder(layer, layers, enable_nested_tensor=False)
+        self.head = nn.Linear(d_model, 1)
+
+    def hidden(self, x):  # (B, T, d_in) -> (B, T, d_model)
+        days = x.shape[1]
+        mask = nn.Transformer.generate_square_subsequent_mask(days, device=x.device)
+        return self.encoder(self.inp(x) + self.pos[:days], mask=mask, is_causal=True)
+
+    def forward(self, x):
+        return self.head(self.hidden(x)[:, -1]).squeeze(-1)
+
+
+MODELS = {"lstm": LSTM, "tcn": TCN, "transformer": Transformer}
 
 if __name__ == "__main__":
     # Causality: changing the last day of the input must leave the hidden states of every earlier day unchanged.
