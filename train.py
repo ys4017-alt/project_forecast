@@ -1,6 +1,6 @@
 """Train the sequence models and score them on the train and validation splits.
 
-Run: uv run train.py [--window 22] [--seed 0]   (after data.py)
+Run: uv run train.py [--window 22] [--seed 0] [--earnings]   (after data.py)
 Writes data/preds_{model}.parquet and results/models_val.csv.
 """
 import argparse
@@ -13,7 +13,7 @@ import pandas as pd
 import torch
 from torch import nn
 
-from data import FEATURES
+from data import EARNINGS, FEATURES
 from evaluate import score
 from models import MODELS
 
@@ -22,7 +22,7 @@ TARGET = "target_1d"
 MAX_EPOCHS, PATIENCE, BATCH, LR = 60, 8, 256, 1e-3
 
 
-def make_windows(df, window):
+def make_windows(df, window, inputs=INPUTS):
     """One sample per row that has `window` days of history: inputs end on that row's day.
 
     Returns inputs (N, window, features), standardized targets (N,), and the dataset row of each sample.
@@ -30,7 +30,7 @@ def make_windows(df, window):
     """
     X, y, rows = [], [], []
     for _, stock in df.groupby("ticker"):
-        feats = stock[INPUTS].to_numpy(np.float32)
+        feats = stock[inputs].to_numpy(np.float32)
         wins = np.lib.stride_tricks.sliding_window_view(feats, window, axis=0).transpose(0, 2, 1)
         assert np.array_equal(wins[:, -1], feats[window - 1:])  # the last day of a window is the row's own day
         X.append(wins)
@@ -80,12 +80,12 @@ def load_dataset():
     return df
 
 
-def run(df, window, seed, names=None, model_args=None):
+def run(df, window, seed, names=None, model_args=None, inputs=INPUTS):
     """Train the named models on one window length and seed.
 
     Returns the rows that have a full window with a `{model}_1d` forecast column per model, and each model's best epoch.
     """
-    X, y, rows = make_windows(df, window)
+    X, y, rows = make_windows(df, window, inputs)
     out = df.loc[rows, ["ticker", "date", "split", TARGET, "target_mean", "target_std"]].copy()
     is_train, is_val = (out["split"] == "train").to_numpy(), (out["split"] == "val").to_numpy()
     best_epochs = {}
@@ -94,7 +94,7 @@ def run(df, window, seed, names=None, model_args=None):
         if name == "tcn":  # enough levels for the receptive field to cover the whole window
             args.setdefault("levels", math.ceil(math.log2(window)))
         torch.manual_seed(seed)
-        model = MODELS[name](d_in=len(INPUTS), **args)
+        model = MODELS[name](d_in=len(inputs), **args)
         pred_z, best_epochs[name] = fit(model, X, y, is_train, is_val, seed)
         out[f"{name}_1d"] = pred_z * out["target_std"] + out["target_mean"]
     return out.drop(columns=["target_mean", "target_std"]), best_epochs
@@ -104,9 +104,11 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--window", type=int, default=22)
     parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--earnings", action="store_true", help="add the earnings calendar flags to the inputs")
     args = parser.parse_args()
 
-    out, best_epochs = run(load_dataset(), args.window, args.seed)
+    inputs = INPUTS + EARNINGS if args.earnings else INPUTS
+    out, best_epochs = run(load_dataset(), args.window, args.seed, inputs=inputs)
     for name, epoch in best_epochs.items():
         out[["ticker", "date", f"{name}_1d"]].to_parquet(f"data/preds_{name}.parquet", index=False)
         print(f"{name}: best epoch {epoch}")

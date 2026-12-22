@@ -2,6 +2,7 @@
 
 Run: uv run experiments.py dropout    # TCN with and without dropout
      uv run experiments.py windows    # every model on every window length
+     uv run experiments.py earnings   # every model with the earnings calendar flags added, 22-day window
      uv run experiments.py forecasts  # collect the forecasts the web app shows (no training)
 Writes results/{experiment}_val.csv (one row per run and split) and data/preds/ (forecasts of every run).
 `forecasts` writes results/forecasts.parquet, which is kept in git so the app runs straight from a checkout.
@@ -17,23 +18,25 @@ import torch
 from baselines import BASELINES, add_forecasts
 from evaluate import score
 from models import MODELS
-from train import load_dataset, run
+from data import EARNINGS
+from train import INPUTS, load_dataset, run
 
 SEEDS = range(5)
 WINDOWS = (5, 22, 66)
 TCN_DROPOUTS = (0.0, 0.2)
 
-# Each job: (label for this variant, window, seed, model names, constructor arguments per model)
+# Each job: (label for this variant, window, seed, model names, constructor arguments per model, input columns)
 EXPERIMENTS = {
-    "dropout": [(f"dropout{d}", 22, seed, ["tcn"], {"tcn": {"dropout": d}}) for d in TCN_DROPOUTS for seed in SEEDS],
-    "windows": [("default", w, seed, None, None) for w in WINDOWS for seed in SEEDS],
+    "dropout": [(f"dropout{d}", 22, seed, ["tcn"], {"tcn": {"dropout": d}}, INPUTS) for d in TCN_DROPOUTS for seed in SEEDS],
+    "windows": [("default", w, seed, None, None, INPUTS) for w in WINDOWS for seed in SEEDS],
+    "earnings": [("earnings", 22, seed, None, None, INPUTS + EARNINGS) for seed in SEEDS],
 }
 
 
 def job(spec):
-    variant, window, seed, names, model_args = spec
+    variant, window, seed, names, model_args, inputs = spec
     torch.set_num_threads(1)  # jobs run side by side, one core each
-    out, best_epochs = run(load_dataset(), window, seed, names, model_args)
+    out, best_epochs = run(load_dataset(), window, seed, names, model_args, inputs)
     out.to_parquet(f"data/preds/{variant}_w{window}_s{seed}.parquet", index=False)
     table = score(out, best_epochs, horizons=(1,))
     table["best_epoch"] = table["model"].map(best_epochs)
@@ -45,12 +48,13 @@ def job(spec):
 def collect_forecasts():
     """One table for the app: the target, every baseline, and each model's forecast averaged over the seeds."""
     df = add_forecasts(pd.read_parquet("data/dataset.parquet")).set_index(["ticker", "date"])
-    out = df[["split", "target_1d"] + [f"{b}_1d" for b in BASELINES]].rename(columns={f"{b}_1d": b for b in BASELINES})
-    for window in WINDOWS:
-        runs = [pd.read_parquet(f"data/preds/default_w{window}_s{seed}.parquet").set_index(["ticker", "date"])
+    out = df[["split", "target_1d", "earn_today"] + [f"{b}_1d" for b in BASELINES]].rename(columns={f"{b}_1d": b for b in BASELINES})
+    variants = [("default", w, f"w{w}") for w in WINDOWS] + [("earnings", 22, "earnings")]
+    for name, window, suffix in variants:
+        runs = [pd.read_parquet(f"data/preds/{name}_w{window}_s{seed}.parquet").set_index(["ticker", "date"])
                 for seed in SEEDS]
         for model in MODELS:
-            out[f"{model}_w{window}"] = sum(run[f"{model}_1d"] for run in runs) / len(runs)
+            out[f"{model}_{suffix}"] = sum(run[f"{model}_1d"] for run in runs) / len(runs)
     floats = out.select_dtypes("float").columns
     out[floats] = out[floats].astype("float32")
     out.reset_index().to_parquet("results/forecasts.parquet", index=False)

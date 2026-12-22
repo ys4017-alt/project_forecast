@@ -1,7 +1,7 @@
 """Download daily prices and build features, targets and the chronological split.
 
 Run: uv run data.py
-Writes data/prices.parquet (raw download, cached) and data/dataset.parquet.
+Writes data/prices.parquet and data/earnings.parquet (raw downloads, cached) and data/dataset.parquet.
 """
 from pathlib import Path
 
@@ -21,6 +21,8 @@ HORIZONS = (1, 5)
 FEATURES = ["ret", "log_vol", "range", "log_volume"]
 # Trailing windows (days, ending today) for the weekly and monthly volatility used by persistence and HAR.
 TRAILING = (5, 22)
+# Earnings calendar flags: was today / is the next trading day the first session after an earnings announcement.
+EARNINGS = ["earn_today", "earn_next"]
 DATA = Path("data")
 
 
@@ -42,11 +44,33 @@ def load_prices():
     return prices
 
 
+def load_earnings():
+    """Announcement timestamps (New York time) of past quarterly earnings, per stock."""
+    path = DATA / "earnings.parquet"
+    if path.exists():
+        return pd.read_parquet(path)
+    frames = []
+    for ticker in TICKERS:
+        announced = yf.Ticker(ticker).get_earnings_dates(limit=60).index.tz_localize(None)
+        frames.append(pd.DataFrame({"ticker": ticker, "announced": announced}))
+    earnings = pd.concat(frames).sort_values(["ticker", "announced"]).reset_index(drop=True)
+    earnings.to_parquet(path, index=False)
+    return earnings
+
+
+def reaction_days(dates, announced):
+    """The first trading session that can react to each announcement: the same day if it came out
+    before the close, otherwise the next trading day."""
+    earliest = announced.dt.normalize() + pd.to_timedelta((announced.dt.hour >= 16).astype(int), unit="D")
+    position = np.searchsorted(dates.to_numpy(), earliest.to_numpy())
+    return dates.to_numpy()[position[position < len(dates)]]
+
+
 def split_of(dates):
     return np.where(dates <= TRAIN_END, "train", np.where(dates <= VAL_END, "val", "test"))
 
 
-def build(prices):
+def build(prices, earnings):
     # A bar with high == low is a day the stock was halted (BIIB on 2020-11-06 and 2023-06-09).
     # It would read as zero volatility, so the day is removed.
     df = prices[prices["high"] > prices["low"]].sort_values(["ticker", "date"]).reset_index(drop=True)
@@ -62,6 +86,14 @@ def build(prices):
     df["log_vol"] = 0.5 * np.log(var)
     df["range"] = hl
     df["log_volume"] = np.log(df["volume"].clip(lower=1))
+
+    # Earnings dates are scheduled and published weeks ahead, so "the next session follows an
+    # announcement" is known on the day the forecast is made.
+    df["earn_today"] = 0.0
+    for ticker, stock in df.groupby("ticker"):
+        days = reaction_days(stock["date"], earnings.loc[earnings["ticker"] == ticker, "announced"])
+        df.loc[stock.index[stock["date"].isin(days)], "earn_today"] = 1.0
+    df["earn_next"] = df.groupby("ticker")["earn_today"].shift(-1)
 
     for k in TRAILING:
         past = var.groupby(by_ticker).transform(lambda s, k=k: s.rolling(k).mean())
@@ -86,7 +118,7 @@ def build(prices):
     return df
 
 
-def check(prices, df):
+def check(prices, earnings, df):
     """Fails if a feature or target uses information it should not have."""
     assert not df.isna().any().any()
     assert df.loc[df["split"] == "train", "date"].max() < df.loc[df["split"] == "val", "date"].min()
@@ -95,20 +127,27 @@ def check(prices, df):
     # Rebuild with every price after a cutoff removed. Rows that survive must be
     # identical, and rows whose target window needs the removed days must be gone.
     cutoff = pd.Timestamp("2022-06-30")
-    cut = build(prices[prices["date"] <= cutoff])
+    cut = build(prices[prices["date"] <= cutoff], earnings)
     full = df.merge(cut[["ticker", "date"]], on=["ticker", "date"])
-    cols = FEATURES + [f + "_z" for f in FEATURES] + [f"log_vol_{k}d" for k in TRAILING] + [f"target_{h}d" for h in HORIZONS]
+    cols = (FEATURES + [f + "_z" for f in FEATURES] + EARNINGS + [f"log_vol_{k}d" for k in TRAILING]
+            + [f"target_{h}d" for h in HORIZONS])
     assert np.allclose(full[cols], cut[cols])
     days_after = prices[(prices["ticker"] == TICKERS[0]) & (prices["date"] <= cutoff)]["date"].iloc[-max(HORIZONS):]
     assert cut["date"].max() < days_after.min()
 
+    # Four announcements a year: every stock should have about 32 flagged days in 2016-2023.
+    flagged = df.groupby("ticker")["earn_today"].sum()
+    assert flagged.between(28, 34).all(), flagged[~flagged.between(28, 34)]
+
 
 if __name__ == "__main__":
-    prices = load_prices()
-    df = build(prices)
-    check(prices, df)
+    prices, earnings = load_prices(), load_earnings()
+    df = build(prices, earnings)
+    check(prices, earnings, df)
     df.to_parquet(DATA / "dataset.parquet", index=False)
 
     print(df.groupby("split")["date"].agg(["min", "max", "count"]).loc[["train", "val", "test"]])
     print("rows per ticker:", df.groupby("ticker").size().agg(["min", "max"]).to_dict())
     print(df.groupby("split")[[f"target_{h}d" for h in HORIZONS]].agg(["mean", "std"]).round(3).loc[["train", "val", "test"]])
+    train = df[df["split"] == "train"]
+    print("train: mean next-day log volatility by earn_next:", train.groupby("earn_next")["target_1d"].mean().round(3).to_dict())
