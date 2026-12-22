@@ -1,19 +1,33 @@
-model,window,loss,har_minus_model,dm_stat,p_value,days
-lstm,5,mse,0.00035,0.31871,0.74995,496
-lstm,22,mse,0.00508,5.34404,0.00000,496
-lstm,66,mse,0.00562,5.87144,0.00000,496
-tcn,5,mse,-0.00101,-1.01064,0.31219,496
-tcn,22,mse,0.00406,4.01700,0.00006,496
-tcn,66,mse,0.00375,3.99782,0.00006,496
-transformer,5,mse,-0.00056,-0.49420,0.62116,496
-transformer,22,mse,0.00493,4.95322,0.00000,496
-transformer,66,mse,0.00408,4.29117,0.00002,496
-lstm,5,qlike,0.00552,1.14350,0.25283,496
-lstm,22,qlike,0.02231,5.82983,0.00000,496
-lstm,66,qlike,0.02612,6.74094,0.00000,496
-tcn,5,qlike,-0.00152,-0.35354,0.72368,496
-tcn,22,qlike,0.02082,5.22153,0.00000,496
-tcn,66,qlike,0.01551,4.18429,0.00003,496
-transformer,5,qlike,0.00277,0.58367,0.55945,496
-transformer,22,qlike,0.02621,6.78705,0.00000,496
-transformer,66,qlike,0.01627,4.23709,0.00002,496
+model,inputs,window,against,loss,against_minus_model,dm_stat,p_value,days
+lstm,price,5.00000,har (price),mse,0.00035,0.31871,0.74995,496
+lstm,price,5.00000,har (price),qlike,0.00552,1.14350,0.25283,496
+lstm,price,22.00000,har (price),mse,0.00508,5.34404,0.00000,496
+lstm,price,22.00000,har (price),qlike,0.02231,5.82983,0.00000,496
+lstm,price,66.00000,har (price),mse,0.00562,5.87144,0.00000,496
+lstm,price,66.00000,har (price),qlike,0.02612,6.74094,0.00000,496
+tcn,price,5.00000,har (price),mse,-0.00101,-1.01064,0.31219,496
+tcn,price,5.00000,har (price),qlike,-0.00152,-0.35354,0.72368,496
+tcn,price,22.00000,har (price),mse,0.00406,4.01700,0.00006,496
+tcn,price,22.00000,har (price),qlike,0.02082,5.22153,0.00000,496
+tcn,price,66.00000,har (price),mse,0.00375,3.99782,0.00006,496
+tcn,price,66.00000,har (price),qlike,0.01551,4.18429,0.00003,496
+transformer,price,5.00000,har (price),mse,-0.00056,-0.49420,0.62116,496
+transformer,price,5.00000,har (price),qlike,0.00277,0.58367,0.55945,496
+transformer,price,22.00000,har (price),mse,0.00493,4.95322,0.00000,496
+transformer,price,22.00000,har (price),qlike,0.02621,6.78705,0.00000,496
+transformer,price,66.00000,har (price),mse,0.00408,4.29117,0.00002,496
+transformer,price,66.00000,har (price),qlike,0.01627,4.23709,0.00002,496
+lstm,earnings,22.00000,har (earnings),mse,0.00450,4.37746,0.00001,496
+lstm,earnings,22.00000,har (earnings),qlike,0.01901,4.57871,0.00000,496
+tcn,earnings,22.00000,har (earnings),mse,0.00298,3.13599,0.00171,496
+tcn,earnings,22.00000,har (earnings),qlike,0.01106,3.01585,0.00256,496
+transformer,earnings,22.00000,har (earnings),mse,0.00419,4.33184,0.00001,496
+transformer,earnings,22.00000,har (earnings),qlike,0.01945,4.95861,0.00000,496
+lstm,earnings,22.00000,lstm (price),mse,0.00610,5.73159,0.00000,496
+lstm,earnings,22.00000,lstm (price),qlike,0.02279,4.87079,0.00000,496
+tcn,earnings,22.00000,tcn (price),mse,0.00559,5.05595,0.00000,496
+tcn,earnings,22.00000,tcn (price),qlike,0.01633,3.43167,0.00060,496
+transformer,earnings,22.00000,transformer (price),mse,0.00595,5.75639,0.00000,496
+transformer,earnings,22.00000,transformer (price),qlike,0.01934,4.30049,0.00002,496
+har,earnings,,har (price),mse,0.00668,4.73011,0.00000,496
+har,earnings,,har (price),qlike,0.02609,3.93581,0.00008,496

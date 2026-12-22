@@ -11,6 +11,7 @@ import streamlit as st
 from evaluate import mse, qlike
 
 WINDOWS = (5, 22, 66)
+INPUTS = {"price": "Prices only", "earnings": "Prices + earnings calendar"}
 SEQUENCE_MODELS = ("lstm", "tcn", "transformer")
 LABELS = {"har": "HAR", "lstm": "LSTM", "tcn": "TCN", "transformer": "Transformer",
           "garch": "GARCH(1,1)", "persistence": "Persistence"}
@@ -30,8 +31,11 @@ def load():
     return forecasts, holdout, tests
 
 
-def column_of(model, window):
-    return f"{model}_w{window}" if model in SEQUENCE_MODELS else model
+def column_of(model, window, inputs):
+    """Column of results/forecasts.parquet. Persistence and GARCH have no earnings version."""
+    if model in SEQUENCE_MODELS:
+        return f"{model}_earnings" if inputs == "earnings" else f"{model}_w{window}"
+    return "har_earnings" if (model, inputs) == ("har", "earnings") else model
 
 
 def to_percent(log_vol):
@@ -46,10 +50,10 @@ def style(chart):
             .configure_legend(labelColor=INK, titleColor=MUTED, labelFontSize=12, orient="top"))
 
 
-def forecast_chart(stock, models, window):
+def forecast_chart(stock, models, window, inputs):
     wide = pd.DataFrame({"date": stock["date"], REALIZED: to_percent(stock["target_1d"])})
     for model in models:
-        wide[LABELS[model]] = to_percent(stock[column_of(model, window)])
+        wide[LABELS[model]] = to_percent(stock[column_of(model, window, inputs)])
     names = [REALIZED] + [LABELS[m] for m in models]
     long = wide.melt("date", var_name="series", value_name="volatility")
     color = alt.Color("series:N", title=None,
@@ -68,20 +72,26 @@ def forecast_chart(stock, models, window):
         opacity=alt.condition(nearest, alt.value(1), alt.value(0)),
         tooltip=[alt.Tooltip("date:T", title="Date")] + [alt.Tooltip(f"{n}:Q", format=".2f", title=f"{n} (%)") for n in names],
     ).add_params(nearest)
-    return style((lines + crosshair).properties(height=380))
+    # The forecast in a row is for the next session, so the session after an announcement is flagged on the row before it.
+    after_earnings = stock.loc[stock["earn_today"].shift(-1) == 1, ["date"]]
+    marks = alt.Chart(after_earnings).mark_rule(color=MUTED, strokeDash=[3, 3], strokeWidth=1, opacity=0.7).encode(x="date:T")
+    return style((marks + lines + crosshair).properties(height=380))
 
 
-def error_table(stock, window):
+def error_table(stock, window, inputs):
     rows = []
     for model, label in LABELS.items():
-        pred = stock[column_of(model, window)]
+        pred = stock[column_of(model, window, inputs)]
         rows.append({"Model": label, "MSE": mse(stock["target_1d"], pred), "QLIKE": qlike(stock["target_1d"], pred)})
     return pd.DataFrame(rows).sort_values("MSE").reset_index(drop=True)
 
 
-def holdout_runs(holdout, window):
-    """Hold-out scores: one row per baseline, and one row per seed for each sequence model at this window."""
-    runs = holdout[holdout["window"].isna() | (holdout["window"] == window)].copy()
+def holdout_runs(holdout, window, inputs):
+    """Hold-out scores: one row per baseline, and one row per seed for each sequence model with these inputs."""
+    has_version = holdout["model"].isin(SEQUENCE_MODELS + ("har",))
+    keep = (holdout["inputs"] == inputs) | ~has_version
+    keep &= holdout["window"].isna() | (holdout["window"] == window)
+    runs = holdout[keep].copy()
     runs["Model"] = runs["model"].map(LABELS)
     return runs
 
@@ -107,7 +117,14 @@ st.caption("Next-day volatility for 20 Nasdaq-100 stocks. Sequence models (LSTM,
 
 with st.sidebar:
     ticker = st.selectbox("Stock", sorted(forecasts["ticker"].unique()))
-    window = st.radio("Input window of the sequence models (days)", WINDOWS, index=1, horizontal=True)
+    inputs = st.radio("Model inputs", list(INPUTS), format_func=INPUTS.get,
+                      help="The earnings calendar adds two flags: today was, or the next session is, the first "
+                           "session after an earnings announcement. They go into HAR and the sequence models.")
+    if inputs == "earnings":
+        window = 22
+        st.caption("With the earnings calendar the sequence models were trained on the 22-day window only.")
+    else:
+        window = st.radio("Input window of the sequence models (days)", WINDOWS, index=1, horizontal=True)
     models = st.multiselect("Models on the chart", list(LABELS), default=["har", "lstm"], format_func=LABELS.get)
     first, last = forecasts["date"].min().date(), forecasts["date"].max().date()
     holdout_start = forecasts.loc[forecasts["split"] == "test", "date"].min().date()
@@ -120,15 +137,16 @@ with by_stock:
         st.info("Pick an end date.")
         st.stop()
     stock = forecasts[(forecasts["ticker"] == ticker) & forecasts["date"].between(str(dates[0]), str(dates[1]))]
-    stock = stock.dropna(subset=[column_of(m, window) for m in LABELS])
+    stock = stock.dropna(subset=[column_of(m, window, inputs) for m in LABELS])
     if stock.empty:
         st.info("No trading days with forecasts in this range.")
         st.stop()
 
     st.subheader(f"{ticker}: forecast and realized daily volatility")
-    st.altair_chart(forecast_chart(stock, models, window), width="stretch")
+    st.altair_chart(forecast_chart(stock, models, window, inputs), width="stretch")
     st.caption("Each forecast was made the day before, from data up to that day. Sequence-model lines are the "
-               "average of 5 training seeds. Realized volatility is the Garman-Klass estimate from daily prices.")
+               "average of 5 training seeds. Realized volatility is the Garman-Klass estimate from daily prices. "
+               "Dashed vertical lines mark the first session after an earnings announcement.")
 
     seen = [SPLIT_NAMES[s] for s in ("train", "val") if s in set(stock["split"])]
     if seen:
@@ -136,17 +154,19 @@ with by_stock:
                    "so errors there are not a fair test. Only the hold-out period is.")
 
     st.subheader(f"Errors for {ticker} over {len(stock)} trading days")
-    st.dataframe(error_table(stock, window), hide_index=True, width="content",
+    st.dataframe(error_table(stock, window, inputs), hide_index=True, width="content",
                  column_config={"MSE": st.column_config.NumberColumn(format="%.4f"),
                                 "QLIKE": st.column_config.NumberColumn(format="%.4f")})
     st.caption("MSE is the squared error of log volatility. QLIKE penalizes forecasts that are too low more than "
                "ones that are too high. Lower is better for both.")
 
 with overall:
-    runs = holdout_runs(holdout, window)
-    st.subheader(f"Hold-out error by model, all 20 stocks, {window}-day window")
+    runs = holdout_runs(holdout, window, inputs)
+    st.subheader(f"Hold-out error by model, all 20 stocks, {window}-day window, {INPUTS[inputs].lower()}")
     st.altair_chart(holdout_chart(runs), width="stretch")
-    st.caption("Hold-out period 2022-2023, 9,919 stock-days, scored once. Each sequence model has 5 dots, one per "
+    st.caption("Hold-out period 2022-2023, 9,919 stock-days. The price-only models were scored first. The earnings "
+               "calendar was added afterwards and scored with its comparisons fixed beforehand. Persistence and "
+               "GARCH do not use the calendar. Each sequence model has 5 dots, one per "
                "training seed. The baselines have no randomness and one dot each. The axis does not start at zero.")
 
     summary = runs.groupby("Model")[["mse", "qlike"]].agg(["mean", "std"])
@@ -155,13 +175,15 @@ with overall:
                  column_config={c: st.column_config.NumberColumn(format="%.4f") for c in summary.columns})
 
     st.subheader("Is the difference from HAR more than chance?")
-    dm = tests[(tests["window"] == window) & (tests["loss"] == "mse")]
-    dm = pd.DataFrame({"Model": dm["model"].map(LABELS), "HAR MSE minus model MSE": dm["har_minus_model"],
+    dm = tests[(tests["window"] == window) & (tests["loss"] == "mse") & (tests["inputs"] == inputs)
+               & (tests["against"] == f"har ({inputs})")]
+    dm = pd.DataFrame({"Model": dm["model"].map(LABELS), "HAR MSE minus model MSE": dm["against_minus_model"],
                        "Diebold-Mariano statistic": dm["dm_stat"], "p-value": dm["p_value"]})
     st.dataframe(dm, hide_index=True, width="content",
                  column_config={"HAR MSE minus model MSE": st.column_config.NumberColumn(format="%.4f"),
                                 "Diebold-Mariano statistic": st.column_config.NumberColumn(format="%.2f"),
                                 "p-value": st.column_config.NumberColumn(format="%.4f")})
     st.caption("Diebold-Mariano test on the daily loss difference averaged over stocks (496 days, Newey-West variance). "
-               "A positive statistic means the model's error is lower than HAR's. The comparison chosen before "
-               "scoring was the 22-day window. The other windows are exploratory.")
+               "A positive statistic means the model's error is lower than HAR's. HAR gets the same inputs as the models: "
+               "with the earnings calendar selected, it has the two flags too. The comparison chosen before scoring "
+               "was the 22-day window. The other windows are exploratory.")
