@@ -3,6 +3,8 @@
 Run: uv run streamlit run app.py
 Reads results/forecasts.parquet, results/holdout.csv and results/holdout_dm.csv. Nothing is trained here.
 """
+from pathlib import Path
+
 import altair as alt
 import numpy as np
 import pandas as pd
@@ -24,12 +26,13 @@ INK, MUTED, GRID = "#191919", "#666666", "#e7e7e7"
 SPLIT_NAMES = {"train": "Train (2016-2020)", "val": "Validation (2021)", "test": "Hold-out (2022-2023)"}
 
 
+RESULT_FILES = ("results/forecasts.parquet", "results/holdout.csv", "results/holdout_dm.csv")
+
+
 @st.cache_data
-def load():
-    forecasts = pd.read_parquet("results/forecasts.parquet")
-    holdout = pd.read_csv("results/holdout.csv")
-    tests = pd.read_csv("results/holdout_dm.csv")
-    return forecasts, holdout, tests
+def load(modified):
+    """`modified` is the files' modification times: when a result file is rewritten, the cache is skipped."""
+    return pd.read_parquet(RESULT_FILES[0]), pd.read_csv(RESULT_FILES[1]), pd.read_csv(RESULT_FILES[2])
 
 
 def column_of(model, window, inputs):
@@ -110,7 +113,7 @@ def holdout_chart(runs):
 
 
 st.set_page_config(page_title="Volatility forecasts", layout="wide")
-forecasts, holdout, tests = load()
+forecasts, holdout, tests = load(tuple(Path(f).stat().st_mtime for f in RESULT_FILES))
 
 st.title("Forecasting stock volatility with deep sequence models")
 st.caption("Next-day volatility for 20 Nasdaq-100 stocks. Sequence models (LSTM, TCN, Transformer) against "
