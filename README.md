@@ -16,6 +16,9 @@ uv sync
 uv run data.py    # download prices, build data/dataset.parquet
 uv run baselines.py    # persistence, HAR, GARCH(1,1) -> results/baselines_val.csv
 uv run train.py    # sequence models -> results/models_val.csv
+uv run experiments.py dropout    # TCN dropout test, 5 seeds -> results/dropout_val.csv
+uv run experiments.py windows    # 3 models x 3 window lengths x 5 seeds -> results/windows_val.csv
+uv run holdout.py    # final scores on the 2022-2023 hold-out -> results/holdout.csv
 ```
 
 ## Data

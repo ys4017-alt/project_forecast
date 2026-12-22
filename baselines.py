@@ -60,11 +60,16 @@ def garch(df):
 
 BASELINES = {"persistence": persistence, "har": har, "garch": garch}
 
-if __name__ == "__main__":
-    df = pd.read_parquet("data/dataset.parquet")
+def add_forecasts(df):
+    """Adds a `{baseline}_{h}d` column for every baseline and horizon."""
     for name, predict in BASELINES.items():
         for h, pred in predict(df).items():
             df[f"{name}_{h}d"] = pred
+    return df
+
+
+if __name__ == "__main__":
+    df = add_forecasts(pd.read_parquet("data/dataset.parquet"))
 
     # A GARCH forecast made on day t must not change when later days are removed.
     stock = df[df["ticker"] == df["ticker"].iloc[0]]
