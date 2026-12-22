@@ -5,6 +5,7 @@ Writes data/preds_{model}.parquet and results/models_val.csv.
 """
 import argparse
 import copy
+import math
 from pathlib import Path
 
 import numpy as np
@@ -70,31 +71,47 @@ def fit(model, X, y, is_train, is_val, seed):
         return model(X).numpy(), epoch + 1 - stale
 
 
+def load_dataset():
+    df = pd.read_parquet("data/dataset.parquet")
+    # Volatility levels differ by stock, so the target is standardized per stock with train statistics.
+    stats = df[df["split"] == "train"].groupby("ticker")[TARGET].agg(["mean", "std"])
+    df["target_mean"], df["target_std"] = df["ticker"].map(stats["mean"]), df["ticker"].map(stats["std"])
+    df["target_z"] = (df[TARGET] - df["target_mean"]) / df["target_std"]
+    return df
+
+
+def run(df, window, seed, names=None, model_args=None):
+    """Train the named models on one window length and seed.
+
+    Returns the rows that have a full window with a `{model}_1d` forecast column per model, and each model's best epoch.
+    """
+    X, y, rows = make_windows(df, window)
+    out = df.loc[rows, ["ticker", "date", "split", TARGET, "target_mean", "target_std"]].copy()
+    is_train, is_val = (out["split"] == "train").to_numpy(), (out["split"] == "val").to_numpy()
+    best_epochs = {}
+    for name in names or MODELS:
+        args = dict((model_args or {}).get(name, {}))
+        if name == "tcn":  # enough levels for the receptive field to cover the whole window
+            args.setdefault("levels", math.ceil(math.log2(window)))
+        torch.manual_seed(seed)
+        model = MODELS[name](d_in=len(INPUTS), **args)
+        pred_z, best_epochs[name] = fit(model, X, y, is_train, is_val, seed)
+        out[f"{name}_1d"] = pred_z * out["target_std"] + out["target_mean"]
+    return out.drop(columns=["target_mean", "target_std"]), best_epochs
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--window", type=int, default=22)
     parser.add_argument("--seed", type=int, default=0)
     args = parser.parse_args()
 
-    df = pd.read_parquet("data/dataset.parquet")
-    # Volatility levels differ by stock, so the target is standardized per stock with train statistics.
-    stats = df[df["split"] == "train"].groupby("ticker")[TARGET].agg(["mean", "std"])
-    mean, std = df["ticker"].map(stats["mean"]), df["ticker"].map(stats["std"])
-    df["target_z"] = (df[TARGET] - mean) / std
+    out, best_epochs = run(load_dataset(), args.window, args.seed)
+    for name, epoch in best_epochs.items():
+        out[["ticker", "date", f"{name}_1d"]].to_parquet(f"data/preds_{name}.parquet", index=False)
+        print(f"{name}: best epoch {epoch}")
 
-    X, y, rows = make_windows(df, args.window)
-    split = df.loc[rows, "split"].to_numpy()
-
-    for name, Model in MODELS.items():
-        torch.manual_seed(args.seed)
-        model = Model(d_in=len(INPUTS))
-        pred_z, best_epoch = fit(model, X, y, split == "train", split == "val", args.seed)
-        df.loc[rows, f"{name}_1d"] = pred_z * std[rows] + mean[rows]
-        df.loc[rows, ["ticker", "date", f"{name}_1d"]].to_parquet(f"data/preds_{name}.parquet", index=False)
-        n_params = sum(p.numel() for p in model.parameters())
-        print(f"{name}: {n_params} parameters, best epoch {best_epoch}")
-
-    table = score(df.loc[rows], MODELS, horizons=(1,))
+    table = score(out, MODELS, horizons=(1,))
     table.insert(1, "window", args.window)
     table.insert(2, "seed", args.seed)
     Path("results").mkdir(exist_ok=True)
