@@ -1,0 +1,167 @@
+"""Web interface: compare each model's next-day volatility forecasts with what happened.
+
+Run: uv run streamlit run app.py
+Reads results/forecasts.parquet, results/holdout.csv and results/holdout_dm.csv. Nothing is trained here.
+"""
+import altair as alt
+import numpy as np
+import pandas as pd
+import streamlit as st
+
+from evaluate import mse, qlike
+
+WINDOWS = (5, 22, 66)
+SEQUENCE_MODELS = ("lstm", "tcn", "transformer")
+LABELS = {"har": "HAR", "lstm": "LSTM", "tcn": "TCN", "transformer": "Transformer",
+          "garch": "GARCH(1,1)", "persistence": "Persistence"}
+# One fixed color per model, so a model keeps its color whatever else is selected.
+COLORS = {"HAR": "#257de0", "LSTM": "#f47230", "TCN": "#00b894", "Transformer": "#f2a600",
+          "GARCH(1,1)": "#ee7fac", "Persistence": "#008a17"}
+REALIZED = "Realized"
+INK, MUTED, GRID = "#191919", "#666666", "#e7e7e7"
+SPLIT_NAMES = {"train": "Train (2016-2020)", "val": "Validation (2021)", "test": "Hold-out (2022-2023)"}
+
+
+@st.cache_data
+def load():
+    forecasts = pd.read_parquet("results/forecasts.parquet")
+    holdout = pd.read_csv("results/holdout.csv")
+    tests = pd.read_csv("results/holdout_dm.csv")
+    return forecasts, holdout, tests
+
+
+def column_of(model, window):
+    return f"{model}_w{window}" if model in SEQUENCE_MODELS else model
+
+
+def to_percent(log_vol):
+    return np.exp(log_vol) * 100
+
+
+def style(chart):
+    return (chart.configure(background="#ffffff")
+            .configure_view(stroke=None)
+            .configure_axis(gridColor=GRID, domainColor="#c2c2c2", tickColor="#c2c2c2",
+                            labelColor=MUTED, titleColor=MUTED, labelFontSize=12, titleFontSize=12)
+            .configure_legend(labelColor=INK, titleColor=MUTED, labelFontSize=12, orient="top"))
+
+
+def forecast_chart(stock, models, window):
+    wide = pd.DataFrame({"date": stock["date"], REALIZED: to_percent(stock["target_1d"])})
+    for model in models:
+        wide[LABELS[model]] = to_percent(stock[column_of(model, window)])
+    names = [REALIZED] + [LABELS[m] for m in models]
+    long = wide.melt("date", var_name="series", value_name="volatility")
+    color = alt.Color("series:N", title=None,
+                      scale=alt.Scale(domain=names, range=[INK] + [COLORS[LABELS[m]] for m in models]))
+    lines = alt.Chart(long).mark_line(strokeWidth=2, strokeJoin="round").encode(
+        x=alt.X("date:T", title=None),
+        y=alt.Y("volatility:Q", title="Daily volatility (%)"),
+        color=color,
+        strokeWidth=alt.condition(alt.datum.series == REALIZED, alt.value(1.2), alt.value(2)),
+        opacity=alt.condition(alt.datum.series == REALIZED, alt.value(0.55), alt.value(1)),
+    )
+    # Crosshair: one tooltip per day listing every series.
+    nearest = alt.selection_point(nearest=True, on="pointerover", fields=["date"], empty=False)
+    crosshair = alt.Chart(wide).mark_rule(color="#c2c2c2").encode(
+        x="date:T",
+        opacity=alt.condition(nearest, alt.value(1), alt.value(0)),
+        tooltip=[alt.Tooltip("date:T", title="Date")] + [alt.Tooltip(f"{n}:Q", format=".2f", title=f"{n} (%)") for n in names],
+    ).add_params(nearest)
+    return style((lines + crosshair).properties(height=380))
+
+
+def error_table(stock, window):
+    rows = []
+    for model, label in LABELS.items():
+        pred = stock[column_of(model, window)]
+        rows.append({"Model": label, "MSE": mse(stock["target_1d"], pred), "QLIKE": qlike(stock["target_1d"], pred)})
+    return pd.DataFrame(rows).sort_values("MSE").reset_index(drop=True)
+
+
+def holdout_runs(holdout, window):
+    """Hold-out scores: one row per baseline, and one row per seed for each sequence model at this window."""
+    runs = holdout[holdout["window"].isna() | (holdout["window"] == window)].copy()
+    runs["Model"] = runs["model"].map(LABELS)
+    return runs
+
+
+def holdout_chart(runs):
+    order = runs.groupby("Model")["mse"].mean().sort_values().index.tolist()
+    dots = alt.Chart(runs).mark_circle(size=90, opacity=0.8, stroke="#ffffff", strokeWidth=2).encode(
+        x=alt.X("mse:Q", title="Hold-out MSE of log volatility (lower is better)", scale=alt.Scale(zero=False, nice=True)),
+        y=alt.Y("Model:N", sort=order, title=None, axis=alt.Axis(labelColor=INK, labelFontSize=13)),
+        color=alt.Color("Model:N", legend=None, scale=alt.Scale(domain=list(COLORS), range=list(COLORS.values()))),
+        tooltip=[alt.Tooltip("Model:N"), alt.Tooltip("seed:Q", title="Seed"),
+                 alt.Tooltip("mse:Q", format=".4f", title="MSE"), alt.Tooltip("qlike:Q", format=".4f", title="QLIKE")],
+    )
+    return style(dots.properties(height=260))
+
+
+st.set_page_config(page_title="Volatility forecasts", layout="wide")
+forecasts, holdout, tests = load()
+
+st.title("Forecasting stock volatility with deep sequence models")
+st.caption("Next-day volatility for 20 Nasdaq-100 stocks. Sequence models (LSTM, TCN, Transformer) against "
+           "traditional baselines (persistence, GARCH, HAR).")
+
+with st.sidebar:
+    ticker = st.selectbox("Stock", sorted(forecasts["ticker"].unique()))
+    window = st.radio("Input window of the sequence models (days)", WINDOWS, index=1, horizontal=True)
+    models = st.multiselect("Models on the chart", list(LABELS), default=["har", "lstm"], format_func=LABELS.get)
+    first, last = forecasts["date"].min().date(), forecasts["date"].max().date()
+    holdout_start = forecasts.loc[forecasts["split"] == "test", "date"].min().date()
+    dates = st.date_input("Dates", (holdout_start, last), min_value=first, max_value=last)
+
+by_stock, overall = st.tabs(["One stock", "Hold-out results, all stocks"])
+
+with by_stock:
+    if len(dates) != 2:
+        st.info("Pick an end date.")
+        st.stop()
+    stock = forecasts[(forecasts["ticker"] == ticker) & forecasts["date"].between(str(dates[0]), str(dates[1]))]
+    stock = stock.dropna(subset=[column_of(m, window) for m in LABELS])
+    if stock.empty:
+        st.info("No trading days with forecasts in this range.")
+        st.stop()
+
+    st.subheader(f"{ticker}: forecast and realized daily volatility")
+    st.altair_chart(forecast_chart(stock, models, window), width="stretch")
+    st.caption("Each forecast was made the day before, from data up to that day. Sequence-model lines are the "
+               "average of 5 training seeds. Realized volatility is the Garman-Klass estimate from daily prices.")
+
+    seen = [SPLIT_NAMES[s] for s in ("train", "val") if s in set(stock["split"])]
+    if seen:
+        st.warning(f"This range includes {' and '.join(seen)} days. The models were fit or selected on those days, "
+                   "so errors there are not a fair test. Only the hold-out period is.")
+
+    st.subheader(f"Errors for {ticker} over {len(stock)} trading days")
+    st.dataframe(error_table(stock, window), hide_index=True, width="content",
+                 column_config={"MSE": st.column_config.NumberColumn(format="%.4f"),
+                                "QLIKE": st.column_config.NumberColumn(format="%.4f")})
+    st.caption("MSE is the squared error of log volatility. QLIKE penalizes forecasts that are too low more than "
+               "ones that are too high. Lower is better for both.")
+
+with overall:
+    runs = holdout_runs(holdout, window)
+    st.subheader(f"Hold-out error by model, all 20 stocks, {window}-day window")
+    st.altair_chart(holdout_chart(runs), width="stretch")
+    st.caption("Hold-out period 2022-2023, 9,919 stock-days, scored once. Each sequence model has 5 dots, one per "
+               "training seed. The baselines have no randomness and one dot each. The axis does not start at zero.")
+
+    summary = runs.groupby("Model")[["mse", "qlike"]].agg(["mean", "std"])
+    summary.columns = ["MSE", "MSE std over seeds", "QLIKE", "QLIKE std over seeds"]
+    st.dataframe(summary.sort_values("MSE").reset_index(), hide_index=True, width="content",
+                 column_config={c: st.column_config.NumberColumn(format="%.4f") for c in summary.columns})
+
+    st.subheader("Is the difference from HAR more than chance?")
+    dm = tests[(tests["window"] == window) & (tests["loss"] == "mse")]
+    dm = pd.DataFrame({"Model": dm["model"].map(LABELS), "HAR MSE minus model MSE": dm["har_minus_model"],
+                       "Diebold-Mariano statistic": dm["dm_stat"], "p-value": dm["p_value"]})
+    st.dataframe(dm, hide_index=True, width="content",
+                 column_config={"HAR MSE minus model MSE": st.column_config.NumberColumn(format="%.4f"),
+                                "Diebold-Mariano statistic": st.column_config.NumberColumn(format="%.2f"),
+                                "p-value": st.column_config.NumberColumn(format="%.4f")})
+    st.caption("Diebold-Mariano test on the daily loss difference averaged over stocks (496 days, Newey-West variance). "
+               "A positive statistic means the model's error is lower than HAR's. The comparison chosen before "
+               "scoring was the 22-day window. The other windows are exploratory.")

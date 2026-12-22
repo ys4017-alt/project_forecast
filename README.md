@@ -10,15 +10,25 @@ Requires [uv](https://docs.astral.sh/uv/).
 uv sync
 ```
 
-## Run
+## Web interface
 
 ```
-uv run data.py    # download prices, build data/dataset.parquet
-uv run baselines.py    # persistence, HAR, GARCH(1,1) -> results/baselines_val.csv
-uv run train.py    # sequence models -> results/models_val.csv
+uv run streamlit run app.py
+```
+
+Pick a stock, a date range and the models to compare. The app reads the saved forecasts in `results/`,
+so it runs straight after `uv sync` without training anything.
+
+## Reproduce the results
+
+```
+uv run data.py                   # download prices, build data/dataset.parquet
+uv run baselines.py              # persistence, HAR, GARCH(1,1) -> results/baselines_val.csv
+uv run train.py                  # one training run of each sequence model -> results/models_val.csv
 uv run experiments.py dropout    # TCN dropout test, 5 seeds -> results/dropout_val.csv
-uv run experiments.py windows    # 3 models x 3 window lengths x 5 seeds -> results/windows_val.csv
-uv run holdout.py    # final scores on the 2022-2023 hold-out, Diebold-Mariano tests vs HAR -> results/holdout.csv, results/holdout_dm.csv
+uv run experiments.py windows    # 3 models x 3 window lengths x 5 seeds (about an hour on CPU) -> results/windows_val.csv
+uv run holdout.py                # final scores on the 2022-2023 hold-out, Diebold-Mariano tests vs HAR
+uv run experiments.py forecasts  # collect the forecasts the app shows -> results/forecasts.parquet
 ```
 
 ## Data

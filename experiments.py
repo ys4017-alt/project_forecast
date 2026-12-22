@@ -2,7 +2,9 @@
 
 Run: uv run experiments.py dropout    # TCN with and without dropout
      uv run experiments.py windows    # every model on every window length
+     uv run experiments.py forecasts  # collect the forecasts the web app shows (no training)
 Writes results/{experiment}_val.csv (one row per run and split) and data/preds/ (forecasts of every run).
+`forecasts` writes results/forecasts.parquet, which is kept in git so the app runs straight from a checkout.
 """
 import multiprocessing
 import os
@@ -12,7 +14,9 @@ from pathlib import Path
 import pandas as pd
 import torch
 
+from baselines import BASELINES, add_forecasts
 from evaluate import score
+from models import MODELS
 from train import load_dataset, run
 
 SEEDS = range(5)
@@ -38,8 +42,26 @@ def job(spec):
     return table
 
 
+def collect_forecasts():
+    """One table for the app: the target, every baseline, and each model's forecast averaged over the seeds."""
+    df = add_forecasts(pd.read_parquet("data/dataset.parquet")).set_index(["ticker", "date"])
+    out = df[["split", "target_1d"] + [f"{b}_1d" for b in BASELINES]].rename(columns={f"{b}_1d": b for b in BASELINES})
+    for window in WINDOWS:
+        runs = [pd.read_parquet(f"data/preds/default_w{window}_s{seed}.parquet").set_index(["ticker", "date"])
+                for seed in SEEDS]
+        for model in MODELS:
+            out[f"{model}_w{window}"] = sum(run[f"{model}_1d"] for run in runs) / len(runs)
+    floats = out.select_dtypes("float").columns
+    out[floats] = out[floats].astype("float32")
+    out.reset_index().to_parquet("results/forecasts.parquet", index=False)
+    print(f"results/forecasts.parquet: {len(out)} rows, {len(out.columns)} columns")
+
+
 if __name__ == "__main__":
     name = sys.argv[1]
+    if name == "forecasts":
+        collect_forecasts()
+        sys.exit()
     Path("data/preds").mkdir(parents=True, exist_ok=True)
     with multiprocessing.get_context("spawn").Pool(max(1, os.cpu_count() - 2)) as pool:
         table = pd.concat(pool.map(job, EXPERIMENTS[name], chunksize=1))

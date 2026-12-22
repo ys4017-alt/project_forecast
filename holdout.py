@@ -30,7 +30,7 @@ if __name__ == "__main__":
                     values = fn(run["target_1d"], run[f"{model}_1d"])
                     loss_rows.append(pd.DataFrame({"model": model, "window": window, "loss": loss, "value": values}).reset_index())
     table = pd.concat(tables)[["model", "window", "seed", "mse", "qlike"]]
-    table.to_csv("results/holdout.csv", index=False, float_format="%.4f")
+    table.to_csv("results/holdout.csv", index=False, float_format="%.6f")
 
     summary = table.groupby(["model", "window"], dropna=False)[["mse", "qlike"]].agg(["mean", "std"])
     print(f"hold-out rows: {n_rows}")
