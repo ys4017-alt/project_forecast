@@ -32,6 +32,7 @@ uv run experiments.py earnings   # 3 models x 5 seeds with earnings calendar fla
 uv run experiments.py news       # 3 models x 3 news input sets x 5 seeds -> results/news_val.csv
 uv run holdout.py                # final scores on the 2022-2023 hold-out, Diebold-Mariano tests
 uv run experiments.py forecasts  # collect the forecasts the app shows -> results/forecasts.parquet
+uv run figures.py                # report figures -> figures/
 ```
 
 ## Data
