@@ -1,3 +1,5 @@
 model,window,seed,horizon,split,mse,qlike
 lstm,22,0,1d,train,0.1269,0.3291
+tcn,22,0,1d,train,0.1286,0.3443
 lstm,22,0,1d,val,0.1197,0.3484
+tcn,22,0,1d,val,0.1205,0.3633
