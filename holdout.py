@@ -1,15 +1,17 @@
 """Score every baseline and every saved model run on the hold-out split (2022-2023).
 
-Run: uv run holdout.py   (after baselines.py, `experiments.py windows` and `experiments.py earnings`)
+Run: uv run holdout.py   (after baselines.py and `experiments.py windows`, `earnings` and `news`)
 Writes results/holdout.csv and results/holdout_dm.csv. Nothing is trained here: the forecasts were saved before
 the hold-out was looked at. Settings are not changed after seeing its output.
 
-The hold-out was scored twice, each time with the comparisons fixed beforehand:
-first for the price-only models, then for the earnings-calendar extension that was added afterwards.
+The hold-out was scored three times, each time with the comparisons fixed beforehand: first for the
+price-only models, then for the earnings-calendar extension, then for the news extension. Each extension
+was added after the previous results had been seen.
 """
 import pandas as pd
 
 from baselines import add_forecasts
+from data import INPUT_SETS
 from evaluate import LOSSES, diebold_mariano, mse, qlike
 from experiments import SEEDS, WINDOWS
 from models import MODELS
@@ -19,10 +21,10 @@ BASELINE_COLUMNS = {
     ("persistence", "price", None): "persistence_1d",
     ("garch", "price", None): "garch_1d",
     ("har", "price", None): "har_1d",
-    ("har", "earnings", None): "har_earnings_1d",
+    **{("har", name, None): f"har_{name}_1d" for name in INPUT_SETS if name != "price"},
 }
 # (inputs, window) -> name of the saved runs in data/preds/
-MODEL_RUNS = {**{("price", w): "default" for w in WINDOWS}, ("earnings", 22): "earnings"}
+MODEL_RUNS = {**{("price", w): "default" for w in WINDOWS}, **{(name, 22): name for name in INPUT_SETS if name != "price"}}
 
 
 def daily_loss(frames, column, fn):
@@ -64,6 +66,12 @@ if __name__ == "__main__":
     pairs += [((m, "earnings", 22), har_e) for m in MODELS]                # same information on both sides
     pairs += [((m, "earnings", 22), (m, "price", 22)) for m in MODELS]     # do the flags help a model?
     pairs += [(har_e, har)]                                                # do the flags help HAR?
+    # News extension. Does the number of headlines help, does sentiment add to the number,
+    # and does news add anything once the earnings flags are in?
+    families = [(m, 22) for m in MODELS] + [("har", None)]
+    pairs += [((m, "count", w), (m, "price", w)) for m, w in families]
+    pairs += [((m, "sentiment", w), (m, "count", w)) for m, w in families]
+    pairs += [((m, "all", w), (m, "earnings", w)) for m, w in families]
     tests = []
     for model, against in pairs:
         for loss in LOSSES:

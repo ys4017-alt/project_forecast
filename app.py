@@ -11,7 +11,8 @@ import streamlit as st
 from evaluate import mse, qlike
 
 WINDOWS = (5, 22, 66)
-INPUTS = {"price": "Prices only", "earnings": "Prices + earnings calendar"}
+INPUTS = {"price": "Prices only", "earnings": "Prices + earnings calendar", "count": "Prices + news count",
+          "sentiment": "Prices + news count and sentiment", "all": "Prices + earnings calendar + news"}
 SEQUENCE_MODELS = ("lstm", "tcn", "transformer")
 LABELS = {"har": "HAR", "lstm": "LSTM", "tcn": "TCN", "transformer": "Transformer",
           "garch": "GARCH(1,1)", "persistence": "Persistence"}
@@ -32,10 +33,10 @@ def load():
 
 
 def column_of(model, window, inputs):
-    """Column of results/forecasts.parquet. Persistence and GARCH have no earnings version."""
+    """Column of results/forecasts.parquet. Persistence and GARCH only ever use prices."""
     if model in SEQUENCE_MODELS:
-        return f"{model}_earnings" if inputs == "earnings" else f"{model}_w{window}"
-    return "har_earnings" if (model, inputs) == ("har", "earnings") else model
+        return f"{model}_w{window}" if inputs == "price" else f"{model}_{inputs}"
+    return f"har_{inputs}" if model == "har" and inputs != "price" else model
 
 
 def to_percent(log_vol):
@@ -118,11 +119,13 @@ st.caption("Next-day volatility for 20 Nasdaq-100 stocks. Sequence models (LSTM,
 with st.sidebar:
     ticker = st.selectbox("Stock", sorted(forecasts["ticker"].unique()))
     inputs = st.radio("Model inputs", list(INPUTS), format_func=INPUTS.get,
-                      help="The earnings calendar adds two flags: today was, or the next session is, the first "
-                           "session after an earnings announcement. They go into HAR and the sequence models.")
-    if inputs == "earnings":
+                      help="Earnings calendar: two flags, today was or the next session is the first session after "
+                           "an earnings announcement. News: the number of headlines about the stock that day and "
+                           "their mean sentiment from a fine-tuned DistilBERT. The extra inputs go into HAR and the "
+                           "sequence models.")
+    if inputs != "price":
         window = 22
-        st.caption("With the earnings calendar the sequence models were trained on the 22-day window only.")
+        st.caption("With extra inputs the sequence models were trained on the 22-day window only.")
     else:
         window = st.radio("Input window of the sequence models (days)", WINDOWS, index=1, horizontal=True)
     models = st.multiselect("Models on the chart", list(LABELS), default=["har", "lstm"], format_func=LABELS.get)
@@ -165,8 +168,8 @@ with overall:
     st.subheader(f"Hold-out error by model, all 20 stocks, {window}-day window, {INPUTS[inputs].lower()}")
     st.altair_chart(holdout_chart(runs), width="stretch")
     st.caption("Hold-out period 2022-2023, 9,919 stock-days. The price-only models were scored first. The earnings "
-               "calendar was added afterwards and scored with its comparisons fixed beforehand. Persistence and "
-               "GARCH do not use the calendar. Each sequence model has 5 dots, one per "
+               "calendar and then the news inputs were added afterwards, each scored with its comparisons fixed "
+               "beforehand. Persistence and GARCH only use prices. Each sequence model has 5 dots, one per "
                "training seed. The baselines have no randomness and one dot each. The axis does not start at zero.")
 
     summary = runs.groupby("Model")[["mse", "qlike"]].agg(["mean", "std"])
@@ -174,16 +177,18 @@ with overall:
     st.dataframe(summary.sort_values("MSE").reset_index(), hide_index=True, width="content",
                  column_config={c: st.column_config.NumberColumn(format="%.4f") for c in summary.columns})
 
-    st.subheader("Is the difference from HAR more than chance?")
-    dm = tests[(tests["window"] == window) & (tests["loss"] == "mse") & (tests["inputs"] == inputs)
-               & (tests["against"] == f"har ({inputs})")]
-    dm = pd.DataFrame({"Model": dm["model"].map(LABELS), "HAR MSE minus model MSE": dm["against_minus_model"],
+    st.subheader("Are the differences more than chance?")
+    dm = tests[(tests["inputs"] == inputs) & (tests["loss"] == "mse") & (tests["window"].isna() | (tests["window"] == window))]
+    names = dm["against"].str.extract(r"(\w+) \((\w+)\)")
+    dm = pd.DataFrame({"Model": dm["model"].map(LABELS) + ", " + INPUTS[inputs].lower(),
+                       "Compared with": names[0].map(LABELS) + ", " + names[1].map(INPUTS).str.lower(),
+                       "MSE difference": dm["against_minus_model"],
                        "Diebold-Mariano statistic": dm["dm_stat"], "p-value": dm["p_value"]})
     st.dataframe(dm, hide_index=True, width="content",
-                 column_config={"HAR MSE minus model MSE": st.column_config.NumberColumn(format="%.4f"),
+                 column_config={"MSE difference": st.column_config.NumberColumn(format="%.4f"),
                                 "Diebold-Mariano statistic": st.column_config.NumberColumn(format="%.2f"),
                                 "p-value": st.column_config.NumberColumn(format="%.4f")})
     st.caption("Diebold-Mariano test on the daily loss difference averaged over stocks (496 days, Newey-West variance). "
-               "A positive statistic means the model's error is lower than HAR's. HAR gets the same inputs as the models: "
-               "with the earnings calendar selected, it has the two flags too. The comparison chosen before scoring "
-               "was the 22-day window. The other windows are exploratory.")
+               "A positive statistic means the model in the first column has the lower error. Every comparison was "
+               "fixed before the hold-out was scored. For prices only, the planned comparison was the 22-day window "
+               "and the other windows are exploratory.")
