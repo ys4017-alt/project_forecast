@@ -120,6 +120,25 @@ def holdout_chart(runs):
     return style(dots.properties(height=260))
 
 
+# The note has its own dark background on both themes, so the light sky-blue key terms always have contrast.
+KEY_TERM = "color:#8fd0ff; font-weight:700; text-shadow:0 0 6px rgba(143,208,255,0.7), 0 0 14px rgba(110,190,255,0.45)"
+REALIZED_NOTE = f"""
+<div style="background:#12233a; color:#f2f6fb; border-left:4px solid #5aa8ff; border-radius:8px; padding:14px 18px; margin:4px 0 16px">
+<b>What <span style="{KEY_TERM}">realized volatility</span> means here.</b>
+It is the <span style="{KEY_TERM}">Garman-Klass</span> estimate: one number per day, computed from that day's open, high,
+low and close, because only daily prices are available. It measures how much the price moved during the session and
+leaves out the overnight gap from the previous close.
+</div>
+"""
+
+
+def guide(title, text):
+    """A guide box. All three guides on the page use this, so they share one look:
+    sidebar controls and tabs in the theme color, options and table columns in violet."""
+    with st.expander(title, expanded=True):
+        st.markdown(text)
+
+
 def pick(title, options, default=(), fixed=(), hints=None, note=None, columns=1, help=None):
     """A checkbox for every option, with the current selection shown as chips above the boxes.
 
@@ -144,8 +163,7 @@ st.title("Forecasting stock volatility with deep sequence models")
 st.caption("Next-day volatility for 20 Nasdaq-100 stocks. Sequence models (LSTM, TCN, Transformer) against "
            "traditional baselines (persistence, GARCH, HAR).")
 
-with st.expander("How to use this page", expanded=True):
-    st.markdown("""
+guide("How to use this page", """
 1. :primary[**Stock.**] Choose one of the 20 stocks.
 2. :primary[**Extra model inputs.**] Prices are always included. Tick a box to also give the models that input.
    Extra inputs were trained with the 22-day window only, so ticking one fixes the window at 22 days.
@@ -200,9 +218,16 @@ with by_stock:
 
     st.subheader(f"{ticker}: forecast and realized daily volatility")
     st.altair_chart(forecast_chart(stock, models, window, inputs), width="stretch")
-    st.caption("Each forecast was made the day before, from data up to that day. Sequence-model lines are the "
-               "average of 5 training seeds. Realized volatility is the Garman-Klass estimate from daily prices. "
-               "Dashed vertical lines mark the first session after an earnings announcement.")
+    st.markdown(REALIZED_NOTE, unsafe_allow_html=True)
+    guide("How to read this chart", """
+- The gray line is realized volatility. Each colored line is a model's forecast, made the day before from data up to
+  that day. The closer a colored line stays to the gray line, the better.
+- Dashed vertical lines mark the first session after an earnings announcement.
+- Move the pointer over the chart to see every value for that day.
+- The lines of :violet[**LSTM**], :violet[**TCN**] and :violet[**Transformer**] are the average of 5 training seeds.
+- This chart follows every choice in the sidebar: :primary[**Stock**], :primary[**Extra model inputs**],
+  :primary[**Input window**], :primary[**Models on the chart**] and :primary[**Dates**].
+""")
 
     seen = [SPLIT_NAMES[s] for s in ("train", "val") if s in set(stock["split"])]
     if seen:
@@ -213,22 +238,28 @@ with by_stock:
     st.dataframe(error_table(stock, window, inputs), hide_index=True, width="content",
                  column_config={"MSE": st.column_config.NumberColumn(format="%.4f"),
                                 "QLIKE": st.column_config.NumberColumn(format="%.4f")})
-    st.caption("MSE is the squared error of log volatility. QLIKE penalizes forecasts that are too low more than "
-               "ones that are too high. Lower is better for both.")
+    guide("How to read this table", """
+- Each row is a model's error for the stock and dates you chose. Rows are sorted by MSE, so the best model is on top.
+- :violet[**MSE**] is the squared error of log volatility. :violet[**QLIKE**] penalizes forecasts that are too low
+  more than ones that are too high. Lower is better for both.
+- The table always lists all six models, whatever is ticked in :primary[**Models on the chart**].
+- It follows :primary[**Stock**], :primary[**Extra model inputs**], :primary[**Input window**] and :primary[**Dates**].
+- One stock is a small sample, so these numbers move around more than the scores over all 20 stocks.
+  For the final comparison, see the :primary[**Hold-out results, all stocks**] tab.
+""")
 
 with overall:
     runs = holdout_runs(holdout, window, inputs)
     st.subheader(f"Hold-out error by model, all 20 stocks, {window}-day window, {INPUTS[inputs].lower()}")
     st.altair_chart(holdout_chart(runs), width="stretch")
-    st.markdown("""
-**How to read this chart**
+    guide("How to read this chart", """
 - One row per model. The further left a dot is, the smaller the error (MSE), so left is better.
 - The axis does not start at zero, so the gaps between dots look larger than the differences really are.
-- LSTM, TCN and Transformer have 5 dots each: the same model trained 5 times with a different random seed.
-  Dots close together mean the result depends little on luck.
-- HAR, GARCH and Persistence involve no randomness, so they have one dot each.
-- This chart follows two choices in the sidebar: **Extra model inputs** and **Input window**.
-  Stock, Models on the chart and Dates do not change it.
+- :violet[**LSTM**], :violet[**TCN**] and :violet[**Transformer**] have 5 dots each: the same model trained 5 times
+  with a different random seed. Dots close together mean the result depends little on luck.
+- :violet[**HAR**], :violet[**GARCH(1,1)**] and :violet[**Persistence**] involve no randomness, so they have one dot each.
+- This chart follows two choices in the sidebar: :primary[**Extra model inputs**] and :primary[**Input window**].
+  :primary[**Stock**], :primary[**Models on the chart**] and :primary[**Dates**] do not change it.
 - Which dots move: LSTM, TCN and Transformer move with both choices. HAR moves with the extra inputs but not with the
   input window, because it always uses the last 1, 5 and 22 days, which is how the model is defined.
   Persistence and GARCH only use prices and never move.
@@ -255,18 +286,15 @@ with overall:
     st.dataframe(dm, hide_index=True, width="content",
                  column_config={"MSE difference": st.column_config.NumberColumn(format="%.4f"),
                                 "Diebold-Mariano statistic": st.column_config.NumberColumn(format="%.2f")})
-    st.markdown("""
-**How to read this table**
-- Each row compares two forecasts on the hold-out period. **MSE difference** is the error of the model in
+    guide("How to read this table", """
+- Each row compares two forecasts on the hold-out period. :violet[**MSE difference**] is the error of the model in
   "Compared with" minus the error of the model in "Model". A positive number means the model in the first column
   has the smaller error.
-- **Diebold-Mariano statistic** tells whether that difference is steady or could be luck. Above about 2, the
+- :violet[**Diebold-Mariano statistic**] tells whether that difference is steady or could be luck. Above about 2, the
   difference is hard to explain by chance. A negative value means the model in "Compared with" did better.
-- **p-value** is the chance of seeing a difference this large if the two forecasts were really equally good.
+- :violet[**p-value**] is the chance of seeing a difference this large if the two forecasts were really equally good.
   Below 0.05 is the usual line for a real difference.
-- The rows change with **Extra model inputs** and **Input window** in the sidebar, like the chart above.
+- The rows change with :primary[**Extra model inputs**] and :primary[**Input window**] in the sidebar, like the chart above.
 """)
-    st.caption("How the test was run: the daily loss difference is averaged over the 20 stocks first, because stocks "
-               "move together, which leaves 496 days. The variance uses the Newey-West method. Every comparison was "
-               "chosen before the hold-out was scored. With prices only, the planned comparison was the 22-day window, "
-               "and the 5-day and 66-day rows are exploratory.")
+    st.caption("Every comparison was chosen before the hold-out was scored. With prices only, the planned comparison "
+               "was the 22-day window, and the 5-day and 66-day rows are exploratory.")
