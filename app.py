@@ -144,6 +144,28 @@ st.title("Forecasting stock volatility with deep sequence models")
 st.caption("Next-day volatility for 20 Nasdaq-100 stocks. Sequence models (LSTM, TCN, Transformer) against "
            "traditional baselines (persistence, GARCH, HAR).")
 
+with st.expander("How to use this page", expanded=True):
+    st.markdown("""
+1. :primary[**Stock.**] Choose one of the 20 stocks.
+2. :primary[**Extra model inputs.**] Prices are always included. Tick a box to also give the models that input.
+    - :violet[**Earnings calendar**]: tells the models whether the next session is the first one after an earnings
+      announcement. Those sessions are about twice as volatile as other days.
+    - :violet[**News**]: the number of headlines about the stock that day and how positive or negative they were on average.
+3. :primary[**Input window of the sequence models (days).**] How many past trading days the LSTM, TCN and Transformer look at:
+   5 (a week), 22 (a month) or 66 (a quarter). The choice is offered with prices only.
+4. :primary[**Models on the chart.**] Tick the forecasts to draw against realized volatility.
+    - :violet[**HAR**]: linear regression on the volatility of the last day, week and month. The strongest traditional baseline.
+    - :violet[**LSTM**]: recurrent network that reads the window one day at a time.
+    - :violet[**TCN**]: convolutional network that looks back with widening gaps between days.
+    - :violet[**Transformer**]: attention model that picks which past days to look at.
+    - :violet[**GARCH(1,1)**]: classic statistical model that updates volatility from yesterday's return.
+    - :violet[**Persistence**]: tomorrow will be as volatile as today.
+5. :primary[**Dates.**] Starts on the hold-out period (2022-2023), the only period the models were never fit or tuned on.
+
+The :primary[**One stock**] tab shows the chart and the errors for your selection. The :primary[**Hold-out results, all stocks**] tab
+shows the final scores over all 20 stocks.
+""")
+
 with st.sidebar:
     ticker = st.selectbox("Stock", sorted(forecasts["ticker"].unique()))
     extras = pick("Extra model inputs", {name: name for name in EXTRA_INPUTS}, fixed=["Prices"], hints=EXTRA_INPUTS,
