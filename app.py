@@ -247,12 +247,26 @@ with overall:
     dm = pd.DataFrame({"Model": dm["model"].map(LABELS) + ", " + INPUTS[inputs].lower(),
                        "Compared with": names[0].map(LABELS) + ", " + names[1].map(INPUTS).str.lower(),
                        "MSE difference": dm["against_minus_model"],
-                       "Diebold-Mariano statistic": dm["dm_stat"], "p-value": dm["p_value"]})
+                       "Diebold-Mariano statistic": dm["dm_stat"],
+                       # Four decimals, or two significant digits when that would round to 0.0000.
+                       "p-value (significant if below 0.05)": [
+                           f"{p:.4f}" if p >= 0.0001 else np.format_float_positional(p, precision=2, fractional=False)
+                           for p in dm["p_value"]]})
     st.dataframe(dm, hide_index=True, width="content",
                  column_config={"MSE difference": st.column_config.NumberColumn(format="%.4f"),
-                                "Diebold-Mariano statistic": st.column_config.NumberColumn(format="%.2f"),
-                                "p-value": st.column_config.NumberColumn(format="%.4f")})
-    st.caption("Diebold-Mariano test on the daily loss difference averaged over stocks (496 days, Newey-West variance). "
-               "A positive statistic means the model in the first column has the lower error. Every comparison was "
-               "fixed before the hold-out was scored. For prices only, the planned comparison was the 22-day window "
-               "and the other windows are exploratory.")
+                                "Diebold-Mariano statistic": st.column_config.NumberColumn(format="%.2f")})
+    st.markdown("""
+**How to read this table**
+- Each row compares two forecasts on the hold-out period. **MSE difference** is the error of the model in
+  "Compared with" minus the error of the model in "Model". A positive number means the model in the first column
+  has the smaller error.
+- **Diebold-Mariano statistic** tells whether that difference is steady or could be luck. Above about 2, the
+  difference is hard to explain by chance. A negative value means the model in "Compared with" did better.
+- **p-value** is the chance of seeing a difference this large if the two forecasts were really equally good.
+  Below 0.05 is the usual line for a real difference.
+- The rows change with **Extra model inputs** and **Input window** in the sidebar, like the chart above.
+""")
+    st.caption("How the test was run: the daily loss difference is averaged over the 20 stocks first, because stocks "
+               "move together, which leaves 496 days. The variance uses the Newey-West method. Every comparison was "
+               "chosen before the hold-out was scored. With prices only, the planned comparison was the 22-day window, "
+               "and the 5-day and 66-day rows are exploratory.")

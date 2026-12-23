@@ -81,6 +81,6 @@ if __name__ == "__main__":
                           "against": f"{against[0]} ({against[1]})", "loss": loss,
                           "against_minus_model": diff.mean(), "dm_stat": stat, "p_value": p, "days": len(diff)})
     tests = pd.DataFrame(tests)
-    tests.to_csv("results/holdout_dm.csv", index=False, float_format="%.5f")
+    tests.to_csv("results/holdout_dm.csv", index=False, float_format="%.6g")  # keeps very small p-values
     print("\nDiebold-Mariano (positive statistic: the model has the lower loss than `against`)")
     print(tests[tests["loss"] == "mse"].round(4).to_string(index=False))
