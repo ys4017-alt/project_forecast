@@ -15,6 +15,14 @@ from evaluate import mse, qlike
 WINDOWS = (5, 22, 66)
 INPUTS = {"price": "Prices only", "earnings": "Prices + earnings calendar", "count": "Prices + news count",
           "sentiment": "Prices + news count and sentiment", "all": "Prices + earnings calendar + news"}
+# The sidebar offers two extra inputs. Each combination maps to one trained input set.
+# (News count without sentiment was also trained and is in the result files, but is not offered here.)
+EXTRA_INPUTS = {
+    "Earnings calendar": "Two flags: today was, or the next session is, the first session after an earnings announcement.",
+    "News": "The number of headlines about the stock that day and their mean sentiment from a fine-tuned DistilBERT.",
+}
+INPUT_SET_OF = {frozenset(): "price", frozenset({"Earnings calendar"}): "earnings",
+                frozenset({"News"}): "sentiment", frozenset(EXTRA_INPUTS): "all"}
 SEQUENCE_MODELS = ("lstm", "tcn", "transformer")
 LABELS = {"har": "HAR", "lstm": "LSTM", "tcn": "TCN", "transformer": "Transformer",
           "garch": "GARCH(1,1)", "persistence": "Persistence"}
@@ -112,6 +120,23 @@ def holdout_chart(runs):
     return style(dots.properties(height=260))
 
 
+def pick(title, options, default=(), fixed=(), hints=None, note=None, columns=1, help=None):
+    """A checkbox for every option, with the current selection shown as chips above the boxes.
+
+    `options` maps each value to its label. `fixed` are chips that are always shown and cannot be unticked.
+    """
+    st.markdown(title, help=help)
+    chips = st.empty()
+    if note:
+        st.caption(note)
+    cols = st.columns(columns)
+    chosen = [value for i, (value, label) in enumerate(options.items())
+              if cols[i % columns].checkbox(label, value=value in default, key=f"{title}: {value}", help=(hints or {}).get(value))]
+    badges = [f":gray-badge[{name}]" for name in fixed] + [f":red-badge[{options[value]}]" for value in chosen]
+    chips.markdown(" ".join(badges) if badges else ":gray-badge[None selected]")
+    return chosen
+
+
 st.set_page_config(page_title="Volatility forecasts", layout="wide")
 forecasts, holdout, tests = load(tuple(Path(f).stat().st_mtime for f in RESULT_FILES))
 
@@ -121,17 +146,17 @@ st.caption("Next-day volatility for 20 Nasdaq-100 stocks. Sequence models (LSTM,
 
 with st.sidebar:
     ticker = st.selectbox("Stock", sorted(forecasts["ticker"].unique()))
-    inputs = st.radio("Model inputs", list(INPUTS), format_func=INPUTS.get,
-                      help="Earnings calendar: two flags, today was or the next session is the first session after "
-                           "an earnings announcement. News: the number of headlines about the stock that day and "
-                           "their mean sentiment from a fine-tuned DistilBERT. The extra inputs go into HAR and the "
-                           "sequence models.")
+    extras = pick("Extra model inputs", {name: name for name in EXTRA_INPUTS}, fixed=["Prices"], hints=EXTRA_INPUTS,
+                  note="Prices are always included.",
+                  help="Tick a box to also give HAR and the sequence models that input. "
+                       "Persistence and GARCH only ever use prices.")
+    inputs = INPUT_SET_OF[frozenset(extras)]
     if inputs != "price":
         window = 22
         st.caption("With extra inputs the sequence models were trained on the 22-day window only.")
     else:
         window = st.radio("Input window of the sequence models (days)", WINDOWS, index=1, horizontal=True)
-    models = st.multiselect("Models on the chart", list(LABELS), default=["har", "lstm"], format_func=LABELS.get)
+    models = pick("Models on the chart", LABELS, default=["har", "lstm"], columns=2)
     first, last = forecasts["date"].min().date(), forecasts["date"].max().date()
     holdout_start = forecasts.loc[forecasts["split"] == "test", "date"].min().date()
     dates = st.date_input("Dates", (holdout_start, last), min_value=first, max_value=last)
