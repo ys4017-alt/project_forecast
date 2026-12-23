@@ -148,13 +148,15 @@ with st.expander("How to use this page", expanded=True):
     st.markdown("""
 1. :primary[**Stock.**] Choose one of the 20 stocks.
 2. :primary[**Extra model inputs.**] Prices are always included. Tick a box to also give the models that input.
+   Extra inputs were trained with the 22-day window only, so ticking one fixes the window at 22 days.
     - :violet[**Earnings calendar**]: tells the models whether the next session is the first one after an earnings
       announcement. Those sessions are about twice as volatile as other days.
     - :violet[**News**]: the number of headlines about the stock that day and how positive or negative they were on average.
 3. :primary[**Input window of the sequence models (days).**] How many past trading days the LSTM, TCN and Transformer look at:
-   5 (a week), 22 (a month) or 66 (a quarter). The choice is offered with prices only.
+   5 (a week), 22 (a month) or 66 (a quarter). The choice is offered only while no extra input is ticked.
 4. :primary[**Models on the chart.**] Tick the forecasts to draw against realized volatility.
-    - :violet[**HAR**]: linear regression on the volatility of the last day, week and month. The strongest traditional baseline.
+    - :violet[**HAR**]: linear regression on the volatility of the last day, week and month. The strongest traditional
+      baseline. It always uses those three spans (1, 5 and 22 days), whatever the input window.
     - :violet[**LSTM**]: recurrent network that reads the window one day at a time.
     - :violet[**TCN**]: convolutional network that looks back with widening gaps between days.
     - :violet[**Transformer**]: attention model that picks which past days to look at.
@@ -169,13 +171,14 @@ shows the final scores over all 20 stocks.
 with st.sidebar:
     ticker = st.selectbox("Stock", sorted(forecasts["ticker"].unique()))
     extras = pick("Extra model inputs", {name: name for name in EXTRA_INPUTS}, fixed=["Prices"], hints=EXTRA_INPUTS,
-                  note="Prices are always included.",
+                  note="Prices are always included. Extra inputs were trained with the 22-day window only, "
+                       "so ticking one fixes the window at 22 days.",
                   help="Tick a box to also give HAR and the sequence models that input. "
                        "Persistence and GARCH only ever use prices.")
     inputs = INPUT_SET_OF[frozenset(extras)]
     if inputs != "price":
         window = 22
-        st.caption("With extra inputs the sequence models were trained on the 22-day window only.")
+        st.caption("Input window: 22 days (fixed while an extra input is ticked).")
     else:
         window = st.radio("Input window of the sequence models (days)", WINDOWS, index=1, horizontal=True)
     models = pick("Models on the chart", LABELS, default=["har", "lstm"], columns=2)
@@ -217,10 +220,21 @@ with overall:
     runs = holdout_runs(holdout, window, inputs)
     st.subheader(f"Hold-out error by model, all 20 stocks, {window}-day window, {INPUTS[inputs].lower()}")
     st.altair_chart(holdout_chart(runs), width="stretch")
+    st.markdown("""
+**How to read this chart**
+- One row per model. The further left a dot is, the smaller the error (MSE), so left is better.
+- The axis does not start at zero, so the gaps between dots look larger than the differences really are.
+- LSTM, TCN and Transformer have 5 dots each: the same model trained 5 times with a different random seed.
+  Dots close together mean the result depends little on luck.
+- HAR, GARCH and Persistence involve no randomness, so they have one dot each.
+- This chart follows two choices in the sidebar: **Extra model inputs** and **Input window**.
+  Stock, Models on the chart and Dates do not change it.
+- Which dots move: LSTM, TCN and Transformer move with both choices. HAR moves with the extra inputs but not with the
+  input window, because it always uses the last 1, 5 and 22 days, which is how the model is defined.
+  Persistence and GARCH only use prices and never move.
+""")
     st.caption("Hold-out period 2022-2023, 9,919 stock-days. The price-only models were scored first. The earnings "
-               "calendar and then the news inputs were added afterwards, each scored with its comparisons fixed "
-               "beforehand. Persistence and GARCH only use prices. Each sequence model has 5 dots, one per "
-               "training seed. The baselines have no randomness and one dot each. The axis does not start at zero.")
+               "calendar and then the news inputs were added afterwards, each scored with its comparisons fixed beforehand.")
 
     summary = runs.groupby("Model")[["mse", "qlike"]].agg(["mean", "std"])
     summary.columns = ["MSE", "MSE std over seeds", "QLIKE", "QLIKE std over seeds"]
