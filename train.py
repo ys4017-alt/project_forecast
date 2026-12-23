@@ -1,7 +1,7 @@
 """Train the sequence models and score them on the train and validation splits.
 
 Run: uv run train.py [--window 22] [--seed 0] [--inputs price|earnings|count|sentiment|all]   (after data.py)
-Writes data/preds_{model}.parquet and results/models_val.csv.
+Writes results/models_val.csv. `experiments.py` runs the same training over several seeds and saves the forecasts.
 """
 import argparse
 import copy
@@ -110,7 +110,6 @@ if __name__ == "__main__":
     inputs = INPUTS + INPUT_SETS[args.inputs]
     out, best_epochs = run(load_dataset(), args.window, args.seed, inputs=inputs)
     for name, epoch in best_epochs.items():
-        out[["ticker", "date", f"{name}_1d"]].to_parquet(f"data/preds_{name}.parquet", index=False)
         print(f"{name}: best epoch {epoch}")
 
     table = score(out, MODELS, horizons=(1,))
